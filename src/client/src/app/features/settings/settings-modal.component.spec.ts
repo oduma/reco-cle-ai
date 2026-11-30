@@ -37,6 +37,9 @@ describe('SettingsModalComponent', () => {
   afterEach(() => http.verify());
 
   function flushInit(settingsOverride?: object): void {
+    http.expectOne(r => r.method === 'GET' && r.url === '/api/prompt-sets').flush([
+      { id: 1, name: 'Default', useSession: true, recommendationPrompt: 'Recommend music.' },
+    ]);
     http.expectOne('/api/settings').flush(settingsOverride ?? { settings: [] });
     http.expectOne('/api/settings/defaults').flush({});
   }
@@ -50,10 +53,7 @@ describe('SettingsModalComponent', () => {
 
   it('pre-populates form fields from API response', async () => {
     fixture.detectChanges();
-    http.expectOne('/api/settings').flush({
-      settings: [{ key: 'GEMINI_API_KEY', value: 'abc123' }],
-    });
-    http.expectOne('/api/settings/defaults').flush({});
+    flushInit({ settings: [{ key: 'GEMINI_API_KEY', value: 'abc123' }] });
     await fixture.whenStable();
     fixture.detectChanges();
 
@@ -99,10 +99,7 @@ describe('SettingsModalComponent', () => {
 
   it('save() sends null for blank fields', async () => {
     fixture.detectChanges();
-    http.expectOne('/api/settings').flush({
-      settings: [{ key: 'GEMINI_API_KEY', value: 'oldkey' }],
-    });
-    http.expectOne('/api/settings/defaults').flush({});
+    flushInit({ settings: [{ key: 'GEMINI_API_KEY', value: 'oldkey' }] });
     await fixture.whenStable();
 
     (component as any).form.get('GEMINI_API_KEY')?.setValue('');
@@ -125,5 +122,23 @@ describe('SettingsModalComponent', () => {
     fixture.detectChanges();
 
     expect((component as any).saveError()).not.toBeNull();
+  });
+
+  it('renders the 3 Active Voice provider toggle buttons (Inner Whisper, Inner Shout, Gemini)', async () => {
+    fixture.detectChanges();
+    flushInit();
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    const host: HTMLElement = fixture.nativeElement;
+    const toggles = host.querySelectorAll('.provider-toggle mat-button-toggle');
+    expect(toggles.length).toBe(3);
+
+    const labels = Array.from(host.querySelectorAll('.provider-toggle mat-button-toggle button'))
+      .map(b => b.getAttribute('aria-label'));
+    expect(labels).toEqual(['Inner Whisper', 'Inner Shout', 'Cosmic Voice']);
+
+    const text = Array.from(toggles).map(t => t.textContent?.trim());
+    expect(text).toEqual(['llama3.1:8b', 'gemma4:e4b', 'gemini-2.5-pro']);
   });
 });

@@ -1,0 +1,71 @@
+<div class="message-list" #messageList>
+  @if (messages().length === 0 && !loading()) {
+    <div class="empty-state">
+      <img src="logo.png" class="empty-logo" aria-hidden="true" alt="" />
+      <p class="empty-prompt">What does your mind sound like today?</p>
+      @if (displayHint()) {
+        <p class="empty-hint">{{ displayHint() }}</p>
+      }
+    </div>
+  }
+
+  @for (msg of messages(); track $index) {
+    <div class="message" [class.message--user]="msg.role === 'user'" [class.message--model]="msg.role === 'model'">
+      @if (msg.role === 'model') {
+        <div class="model-msg-group">
+          <div class="message-bubble"
+               [class.message-bubble--active]="msg.eventId !== undefined && msg.eventId === activeReplyId()"
+               [class.message-bubble--has-rewind]="msg.hasSuggestions && msg.eventId !== undefined && msg.eventId !== activeReplyId()"
+               [class.message-bubble--clamped]="isTruncated($index)"
+               [attr.data-msg-index]="$index">
+            @if (msg.hasSuggestions && msg.eventId !== undefined && msg.eventId !== activeReplyId()) {
+              <button mat-icon-button class="rewind-btn"
+                      (click)="activateReply.emit(msg.eventId!)"
+                      matTooltip="Show these suggestions"
+                      aria-label="Show suggestions for this reply">
+                <mat-icon>history</mat-icon>
+              </button>
+            }
+            <div [innerHTML]="msg.text | boldMarkdown"></div>
+            <span class="message-time">{{ formatMessageTime(msg.timestamp) }}</span>
+          </div>
+          @if (showToggle($index)) {
+            <button class="show-more-btn" type="button" (click)="toggleExpand($index)">
+              {{ expandedBubbles().has($index) ? 'Show Less' : 'Show More...' }}
+            </button>
+          }
+        </div>
+      } @else {
+        <div class="message-bubble">
+          <app-mood-picker
+            class="mood-badge"
+            [currentMood]="msg.mood ?? 'normal'"
+            (moodSelected)="moodSelected.emit({ mood: $event, message: msg })" />
+          <span>{{ msg.text }}</span>
+          <span class="message-time">{{ formatMessageTime(msg.timestamp) }}</span>
+        </div>
+      }
+    </div>
+  }
+
+  @if (loading()) {
+    <div class="message message--model">
+      <div class="message-bubble message-bubble--loading" role="status" aria-live="polite">
+        <div class="loading-row">
+          <mat-icon class="loading-icon" aria-hidden="true">music_note</mat-icon>
+          <span class="loading-phrase">{{ loadingPhrase() }}</span>
+        </div>
+        @if (retryNotice()) {
+          <span class="retry-notice">{{ retryNotice() }}</span>
+        }
+      </div>
+    </div>
+  }
+
+  @if (error()) {
+    <div class="error-banner" [class.error-banner--rate-limit]="errorIsRateLimit()" role="alert">
+      <mat-icon aria-hidden="true">{{ errorIsRateLimit() ? 'schedule' : 'error_outline' }}</mat-icon>
+      <span>{{ error() }}</span>
+    </div>
+  }
+</div>

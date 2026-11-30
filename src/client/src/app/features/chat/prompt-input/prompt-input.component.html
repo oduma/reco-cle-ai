@@ -1,0 +1,36 @@
+<div class="input-area">
+  <mat-form-field class="prompt-field" appearance="outline" subscriptSizing="dynamic">
+    <input
+      #promptInput
+      matInput
+      [value]="prompt()"
+      (input)="updatePrompt($event)"
+      (keydown)="onKeydown($event)"
+      [disabled]="loading()"
+      placeholder="Speak your mind if you want to hear me"
+      aria-label="Music prompt"
+    />
+  </mat-form-field>
+  <button
+    mat-icon-button
+    class="lightbulb-btn"
+    [matMenuTriggerFor]="suggestionsMenu"
+    [disabled]="loading()"
+    aria-label="Browse suggestions"
+  >
+    <mat-icon>lightbulb</mat-icon>
+  </button>
+  <mat-menu #suggestionsMenu yPosition="above">
+    @for (line of tryLines(); track line) {
+      <button mat-menu-item (click)="selectSuggestion(line)">{{ line }}</button>
+    }
+  </mat-menu>
+  <button
+    mat-fab
+    (click)="send()"
+    [disabled]="!prompt().trim() || loading()"
+    aria-label="Send message"
+  >
+    <mat-icon>send</mat-icon>
+  </button>
+</div>
