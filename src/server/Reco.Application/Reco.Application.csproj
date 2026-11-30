@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Application layer: may reference only Reco.Domain, MediatR 12.x (Apache-2.0, never v13+)
+    and Microsoft.Extensions.DependencyInjection.Abstractions.
+    Enforced by tests/Reco.Application.Tests/Architecture/ApplicationDependencyTests.cs.
+  -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="MediatR" Version="12.5.0" />
+    <PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions" Version="10.0.15" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Reco.Domain\Reco.Domain.csproj" />
+  </ItemGroup>
+
+</Project>
