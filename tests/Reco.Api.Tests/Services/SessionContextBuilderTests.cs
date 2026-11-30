@@ -1,4 +1,3 @@
-using NSubstitute;
 using Reco.Api.Models;
 using Reco.Api.Services;
 
@@ -6,15 +5,25 @@ namespace Reco.Api.Tests.Services;
 
 public class SessionContextBuilderTests
 {
+    private const string PromptSetName = "Context Set";
+
     private static SessionContextBuilder Build(
         IReadOnlyList<SessionEvent> events,
         MemoryStatus? memoryStatus = null,
         double defaultTrackDuration = 210.0)
+        => Build(events, out _, memoryStatus, defaultTrackDuration);
+
+    private static SessionContextBuilder Build(
+        IReadOnlyList<SessionEvent> events,
+        out ISessionHistoryService session,
+        MemoryStatus? memoryStatus = null,
+        double defaultTrackDuration = 210.0)
     {
-        var session = Substitute.For<ISessionHistoryService>();
-        session.GetActiveEventsAsync()
+        session = Substitute.For<ISessionHistoryService>();
+        // Stubbed only for the scoped prompt set: an unforwarded name would yield no events.
+        session.GetActiveEventsAsync(PromptSetName)
                .Returns(Task.FromResult(events));
-        session.GetMemoryStatusAsync()
+        session.GetMemoryStatusAsync(PromptSetName)
                .Returns(Task.FromResult(memoryStatus ?? new MemoryStatus(0, 25)));
 
         var settings = Substitute.For<IAppSettingsService>();
@@ -29,19 +38,37 @@ public class SessionContextBuilderTests
     [Fact]
     public async Task Empty_log_returns_null_preamble_and_empty_history()
     {
-        var context = await Build([]).BuildAsync();
+        var context = await Build([]).BuildAsync(PromptSetName);
 
-        Assert.Null(context.Preamble);
-        Assert.Empty(context.History);
+        context.Preamble.Should().BeNull();
+        context.History.Should().BeEmpty();
     }
 
     [Fact]
     public async Task Empty_log_passes_through_memory_status()
     {
-        var context = await Build([], memoryStatus: new MemoryStatus(7, 25)).BuildAsync();
+        var context = await Build([], memoryStatus: new MemoryStatus(7, 25)).BuildAsync(PromptSetName);
 
-        Assert.Equal(7, context.MemoryStatus.Used);
-        Assert.Equal(25, context.MemoryStatus.Total);
+        context.MemoryStatus.Used.Should().Be(7);
+        context.MemoryStatus.Total.Should().Be(25);
+    }
+
+    // ── Phase 21: promptSetName scoping ──────────────────────────────────
+
+    [Fact]
+    public async Task PromptSetName_is_forwarded_to_session_history_queries()
+    {
+        var builder = Build(Events(E("user-chat", content: "jazz")), out var session,
+                            memoryStatus: new MemoryStatus(3, 25));
+
+        var context = await builder.BuildAsync(PromptSetName);
+
+        await session.Received(1).GetActiveEventsAsync(PromptSetName);
+        await session.Received(1).GetMemoryStatusAsync(PromptSetName);
+        await session.DidNotReceive().GetActiveEventsAsync(Arg.Is<string>(n => n != PromptSetName));
+        await session.DidNotReceive().GetMemoryStatusAsync(Arg.Is<string>(n => n != PromptSetName));
+        context.History.Should().ContainSingle();
+        context.MemoryStatus.Used.Should().Be(3);
     }
 
     // ── History reconstruction ────────────────────────────────────────────
@@ -52,11 +79,11 @@ public class SessionContextBuilderTests
         var events = Events(
             E("user-chat", content: "jazz please"));
 
-        var context = await Build(events).BuildAsync();
+        var context = await Build(events).BuildAsync(PromptSetName);
 
-        Assert.Single(context.History);
-        Assert.Equal("user",        context.History[0].Role);
-        Assert.Equal("jazz please", context.History[0].Text);
+        context.History.Should().ContainSingle();
+        context.History[0].Role.Should().Be("user");
+        context.History[0].Text.Should().Be("jazz please");
     }
 
     [Fact]
@@ -66,11 +93,11 @@ public class SessionContextBuilderTests
             E("user-chat", content: "jazz"),
             E("ai-reply",  content: "Here are some jazz picks"));
 
-        var context = await Build(events).BuildAsync();
+        var context = await Build(events).BuildAsync(PromptSetName);
 
-        Assert.Equal(2, context.History.Count);
-        Assert.Equal("model",                    context.History[1].Role);
-        Assert.Equal("Here are some jazz picks", context.History[1].Text);
+        context.History.Should().HaveCount(2);
+        context.History[1].Role.Should().Be("model");
+        context.History[1].Text.Should().Be("Here are some jazz picks");
     }
 
     [Fact]
@@ -82,9 +109,9 @@ public class SessionContextBuilderTests
             E("track-added",   artist: "Miles Davis", title: "So What"),
             E("track-youtube", artist: "Coltrane",    title: "Naima"));
 
-        var context = await Build(events).BuildAsync();
+        var context = await Build(events).BuildAsync(PromptSetName);
 
-        Assert.Equal(2, context.History.Count);
+        context.History.Should().HaveCount(2);
     }
 
     // ── Preamble structure ────────────────────────────────────────────────
@@ -92,17 +119,17 @@ public class SessionContextBuilderTests
     [Fact]
     public async Task Preamble_contains_session_history_header()
     {
-        var context = await Build(Events(E("user-chat", content: "jazz"))).BuildAsync();
+        var context = await Build(Events(E("user-chat", content: "jazz"))).BuildAsync(PromptSetName);
 
-        Assert.Contains("Full session history:", context.Preamble);
+        context.Preamble.Should().Contain("Full session history:");
     }
 
     [Fact]
     public async Task Preamble_includes_user_chat_line()
     {
-        var context = await Build(Events(E("user-chat", content: "jazz please"))).BuildAsync();
+        var context = await Build(Events(E("user-chat", content: "jazz please"))).BuildAsync(PromptSetName);
 
-        Assert.Contains("me: \"jazz please\"", context.Preamble);
+        context.Preamble.Should().Contain("me: \"jazz please\"");
     }
 
     [Fact]
@@ -113,10 +140,10 @@ public class SessionContextBuilderTests
             E("user-chat", content: "jazz"),
             E("ai-reply",  content: longNarrative));
 
-        var context = await Build(events).BuildAsync();
+        var context = await Build(events).BuildAsync(PromptSetName);
 
-        Assert.Contains("...", context.Preamble);
-        Assert.DoesNotContain(longNarrative, context.Preamble);
+        context.Preamble.Should().Contain("...");
+        context.Preamble.Should().NotContain(longNarrative);
     }
 
     [Fact]
@@ -127,9 +154,9 @@ public class SessionContextBuilderTests
             E("user-chat", content: "jazz"),
             E("ai-reply",  content: shortNarrative));
 
-        var context = await Build(events).BuildAsync();
+        var context = await Build(events).BuildAsync(PromptSetName);
 
-        Assert.DoesNotContain("...", context.Preamble);
+        context.Preamble.Should().NotContain("...");
     }
 
     [Fact]
@@ -140,9 +167,9 @@ public class SessionContextBuilderTests
             E("ai-reply",    content: "Here"),
             E("track-added", artist: "Miles Davis", album: "Kind of Blue", title: "So What"));
 
-        var context = await Build(events).BuildAsync();
+        var context = await Build(events).BuildAsync(PromptSetName);
 
-        Assert.Contains("added \"So What\" · Miles Davis · Kind of Blue", context.Preamble);
+        context.Preamble.Should().Contain("added \"So What\" · Miles Davis · Kind of Blue");
     }
 
     [Fact]
@@ -153,10 +180,10 @@ public class SessionContextBuilderTests
             E("ai-reply",    content: "Here"),
             E("track-added", artist: "Miles Davis", title: "So What"));
 
-        var context = await Build(events).BuildAsync();
+        var context = await Build(events).BuildAsync(PromptSetName);
 
-        Assert.Contains("added \"So What\" · Miles Davis", context.Preamble);
-        Assert.DoesNotContain("· null", context.Preamble);
+        context.Preamble.Should().Contain("added \"So What\" · Miles Davis");
+        context.Preamble.Should().NotContain("· null");
     }
 
     [Fact]
@@ -167,9 +194,9 @@ public class SessionContextBuilderTests
             E("ai-reply",      content: "Here"),
             E("track-youtube", artist: "Coltrane", title: "Naima"));
 
-        var context = await Build(events).BuildAsync();
+        var context = await Build(events).BuildAsync(PromptSetName);
 
-        Assert.Contains("looked up \"Naima\" · Coltrane on YouTube", context.Preamble);
+        context.Preamble.Should().Contain("looked up \"Naima\" · Coltrane on YouTube");
     }
 
     // ── Since your last reply ─────────────────────────────────────────────
@@ -181,9 +208,9 @@ public class SessionContextBuilderTests
             E("user-chat", content: "jazz"),
             E("ai-reply",  content: "Here"));
 
-        var context = await Build(events).BuildAsync();
+        var context = await Build(events).BuildAsync(PromptSetName);
 
-        Assert.DoesNotContain("Since your last reply", context.Preamble);
+        context.Preamble.Should().NotContain("Since your last reply");
     }
 
     [Fact]
@@ -195,9 +222,9 @@ public class SessionContextBuilderTests
             E("ai-reply",    at: aiTime,                content: "Here"),
             E("track-added", at: aiTime.AddMinutes(1),  artist: "Miles Davis", title: "So What"));
 
-        var context = await Build(events).BuildAsync();
+        var context = await Build(events).BuildAsync(PromptSetName);
 
-        Assert.Contains("Since your last reply", context.Preamble);
+        context.Preamble.Should().Contain("Since your last reply");
     }
 
     [Fact]
@@ -209,9 +236,9 @@ public class SessionContextBuilderTests
             E("ai-reply",      at: aiTime,                content: "Here"),
             E("track-youtube", at: aiTime.AddMinutes(1),  artist: "Coltrane", title: "Naima"));
 
-        var context = await Build(events).BuildAsync();
+        var context = await Build(events).BuildAsync(PromptSetName);
 
-        Assert.Contains("Since your last reply", context.Preamble);
+        context.Preamble.Should().Contain("Since your last reply");
     }
 
     // ── Listening estimate ────────────────────────────────────────────────
@@ -226,9 +253,9 @@ public class SessionContextBuilderTests
             E("ai-reply",    at: aiTime,                content: "Here"),
             E("track-added", at: aiTime.AddSeconds(2),  artist: "Miles", title: "So What", duration: 3600));
 
-        var context = await Build(events).BuildAsync();
+        var context = await Build(events).BuildAsync(PromptSetName);
 
-        Assert.Contains("I may still be listening to those tracks.", context.Preamble);
+        context.Preamble.Should().Contain("I may still be listening to those tracks.");
     }
 
     [Fact]
@@ -241,9 +268,9 @@ public class SessionContextBuilderTests
             E("ai-reply",    at: aiTime,                content: "Here"),
             E("track-added", at: aiTime.AddSeconds(2),  artist: "Miles", title: "So What", duration: 60));
 
-        var context = await Build(events).BuildAsync();
+        var context = await Build(events).BuildAsync(PromptSetName);
 
-        Assert.Contains("I have most likely finished listening.", context.Preamble);
+        context.Preamble.Should().Contain("I have most likely finished listening.");
     }
 
     [Fact]
@@ -256,9 +283,9 @@ public class SessionContextBuilderTests
             E("ai-reply",    at: aiTime,                content: "Here"),
             E("track-added", at: aiTime.AddSeconds(2),  artist: "Miles", title: "So What", duration: null));
 
-        var context = await Build(events, defaultTrackDuration: 300.0).BuildAsync();
+        var context = await Build(events, defaultTrackDuration: 300.0).BuildAsync(PromptSetName);
 
-        Assert.Contains("I may still be listening to those tracks.", context.Preamble);
+        context.Preamble.Should().Contain("I may still be listening to those tracks.");
     }
 
     // ── Helpers ───────────────────────────────────────────────────────────

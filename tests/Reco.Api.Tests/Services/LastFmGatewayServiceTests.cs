@@ -1,6 +1,5 @@
 using System.Net;
 using Microsoft.Extensions.Logging.Abstractions;
-using NSubstitute;
 using Reco.Api.Services;
 
 namespace Reco.Api.Tests.Services;
@@ -36,7 +35,7 @@ public class LastFmGatewayServiceTests
 
         var result = await svc.GetAlbumArtUrlAsync("Miles Davis", "Kind of Blue", "Kind of Blue");
 
-        Assert.Equal("https://img/extralarge.jpg", result);
+        result.Should().Be("https://img/extralarge.jpg");
     }
 
     [Fact]
@@ -51,7 +50,7 @@ public class LastFmGatewayServiceTests
 
         var result = await svc.GetAlbumArtUrlAsync("Miles Davis", "Kind of Blue", "Kind of Blue");
 
-        Assert.Equal("https://img/large.jpg", result);
+        result.Should().Be("https://img/large.jpg");
     }
 
     [Fact]
@@ -66,7 +65,7 @@ public class LastFmGatewayServiceTests
 
         var result = await svc.GetAlbumArtUrlAsync("Miles Davis", "Kind of Blue", "Kind of Blue");
 
-        Assert.Null(result);
+        result.Should().BeNull();
     }
 
     [Fact]
@@ -78,7 +77,7 @@ public class LastFmGatewayServiceTests
 
         var result = await svc.GetAlbumArtUrlAsync("Unknown Artist", "Unknown Track");
 
-        Assert.Null(result);
+        result.Should().BeNull();
     }
 
     [Fact]
@@ -86,9 +85,9 @@ public class LastFmGatewayServiceTests
     {
         var svc = BuildService(new FakeHandler(HttpStatusCode.ServiceUnavailable));
 
-        var result = await svc.GetAlbumArtUrlAsync("Miles Davis", "Kind of Blue");
+        var act = () => svc.GetAlbumArtUrlAsync("Miles Davis", "Kind of Blue");
 
-        Assert.Null(result);
+        (await act.Should().NotThrowAsync()).Subject.Should().BeNull();
     }
 
     [Fact]
@@ -98,7 +97,7 @@ public class LastFmGatewayServiceTests
 
         var result = await svc.GetAlbumArtUrlAsync("Miles Davis", "Kind of Blue");
 
-        Assert.Null(result);
+        result.Should().BeNull();
     }
 
     [Fact]
@@ -119,9 +118,9 @@ public class LastFmGatewayServiceTests
         var first  = await svc.GetAlbumArtUrlAsync("Miles Davis", "Kind of Blue", "Kind of Blue");
         var second = await svc.GetAlbumArtUrlAsync("Miles Davis", "Kind of Blue", "Kind of Blue");
 
-        Assert.Equal("https://img/art.jpg", first);
-        Assert.Equal(first, second);
-        Assert.Equal(1, callCount); // only one real HTTP call
+        first.Should().Be("https://img/art.jpg");
+        second.Should().Be(first);
+        callCount.Should().Be(1, "only one real HTTP call should be made");
     }
 
     [Fact]
@@ -133,7 +132,7 @@ public class LastFmGatewayServiceTests
 
         var result = await svc.GetAlbumArtUrlAsync("John Coltrane", "A Love Supreme", album: null);
 
-        Assert.Equal("https://img/track-art.jpg", result);
+        result.Should().Be("https://img/track-art.jpg");
     }
 
     [Fact]
@@ -152,7 +151,7 @@ public class LastFmGatewayServiceTests
 
         var result = await svc.GetAlbumArtUrlAsync("Miles Davis", "Kind of Blue", "Kind of Blue");
 
-        Assert.Equal("https://img/track-art.jpg", result);
+        result.Should().Be("https://img/track-art.jpg");
     }
 
     // ─── Helpers ────────────────────────────────────────────────────────────
