@@ -1,0 +1,59 @@
+<header class="chat-header">
+  <img src="logo.png" alt="Reasonic" class="header-logo" />
+  <div class="chat-title-group">
+    <span class="chat-title">Reasonic</span>
+    <p class="chat-tagline">The music hiding in your mind</p>
+  </div>
+  <div class="location-display" aria-label="Current location" aria-live="polite">
+    @if (locationLabel()) {
+      <mat-icon aria-hidden="true">location_on</mat-icon>
+      <span>{{ locationLabel() }}</span>
+    }
+  </div>
+
+  @if (promptSets().length > 0) {
+    <mat-form-field class="prompt-set-selector" appearance="outline" subscriptSizing="dynamic">
+      <mat-select
+        [value]="activePromptSetName()"
+        (selectionChange)="promptSetChanged.emit($event.value)"
+        aria-label="Active prompt set">
+        @for (ps of promptSets(); track ps.id) {
+          <mat-option [value]="ps.name">{{ ps.name }}</mat-option>
+        }
+      </mat-select>
+    </mat-form-field>
+  }
+
+  <div class="memory-widget" [class.memory-widget--disabled]="sessionDisabled()" aria-label="Session memory usage">
+    <span class="memory-label">{{ sessionDisabled() ? '0/0' : memoryUsed() + '/' + memoryTotal() }}</span>
+    <div class="memory-bar" [style.--fill]="sessionDisabled() ? 0 : memoryFill()" [class.memory-bar--high]="memoryHigh() && !sessionDisabled()" role="progressbar"
+         [attr.aria-valuenow]="sessionDisabled() ? 0 : memoryUsed()" [attr.aria-valuemax]="sessionDisabled() ? 0 : memoryTotal()"></div>
+    <button
+      mat-icon-button
+      class="memory-bust-btn"
+      (click)="bustMemoryClicked.emit()"
+      [disabled]="sessionDisabled()"
+      matTooltip="Clear session memory"
+      aria-label="Clear session memory">
+      <mat-icon>delete_sweep</mat-icon>
+    </button>
+  </div>
+
+  <button
+    mat-icon-button
+    class="diary-btn"
+    (click)="openDiaryClicked.emit()"
+    matTooltip="Musical Diary"
+    aria-label="Open musical diary">
+    <mat-icon>auto_stories</mat-icon>
+  </button>
+
+  <button
+    mat-icon-button
+    class="settings-btn"
+    (click)="openSettingsClicked.emit()"
+    matTooltip="Settings"
+    aria-label="Open settings">
+    <mat-icon>settings</mat-icon>
+  </button>
+</header>
