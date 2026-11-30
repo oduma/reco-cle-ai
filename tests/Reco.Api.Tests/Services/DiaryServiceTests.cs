@@ -1,6 +1,4 @@
-using NSubstitute;
-using NSubstitute.ExceptionExtensions;
-using Reco.Api.DTOs;
+using Microsoft.Extensions.Logging.Abstractions;
 using Reco.Api.Models;
 using Reco.Api.Services;
 
@@ -14,8 +12,7 @@ public class DiaryServiceTests
         var gemini      = Substitute.For<IGeminiGatewayService>();
         var ollama      = Substitute.For<IOllamaGatewayService>();
         var appSettings = Substitute.For<IAppSettingsService>();
-        var logger      = Microsoft.Extensions.Logging.Abstractions.NullLogger<DiaryService>.Instance;
-        var svc         = new DiaryService(repo, gemini, ollama, appSettings, logger);
+        var svc         = new DiaryService(repo, gemini, ollama, appSettings, NullLogger<DiaryService>.Instance);
         return (repo, gemini, svc);
     }
 
@@ -29,8 +26,8 @@ public class DiaryServiceTests
 
         var result = await svc.GetActiveDatesAsync();
 
-        Assert.Equal(2, result.Count);
-        Assert.Contains("2025-04-01", result);
+        result.Should().HaveCount(2);
+        result.Should().Contain("2025-04-01");
     }
 
     // ── Cache hit ──────────────────────────────────────────────────────────
@@ -46,8 +43,8 @@ public class DiaryServiceTests
 
         var result = await svc.GetOrGenerateEntryAsync(past, force: false);
 
-        Assert.Equal("Cached prose.", result.Content);
-        Assert.True(result.IsFromCache);
+        result.Content.Should().Be("Cached prose.");
+        result.IsFromCache.Should().BeTrue();
         await gemini.DidNotReceive().GenerateDiaryEntryAsync(Arg.Any<string>(), Arg.Any<string?>(), Arg.Any<CancellationToken>());
     }
 
@@ -67,8 +64,8 @@ public class DiaryServiceTests
 
         var result = await svc.GetOrGenerateEntryAsync(past, force: true);
 
-        Assert.Equal("Fresh prose.", result.Content);
-        Assert.False(result.IsFromCache);
+        result.Content.Should().Be("Fresh prose.");
+        result.IsFromCache.Should().BeFalse();
         await repo.Received(1).SaveEntryAsync(past, "Fresh prose.", Arg.Any<DateTimeOffset>());
     }
 
@@ -88,8 +85,8 @@ public class DiaryServiceTests
 
         var result = await svc.GetOrGenerateEntryAsync(past, force: false);
 
-        Assert.Equal("Blues diary entry.", result.Content);
-        Assert.False(result.IsFromCache);
+        result.Content.Should().Be("Blues diary entry.");
+        result.IsFromCache.Should().BeFalse();
         await repo.Received(1).SaveEntryAsync(past, "Blues diary entry.", Arg.Any<DateTimeOffset>());
     }
 
@@ -101,8 +98,9 @@ public class DiaryServiceTests
         var (_, _, svc) = Build();
         var today = DateOnly.FromDateTime(DateTime.UtcNow).ToString("yyyy-MM-dd");
 
-        await Assert.ThrowsAsync<ArgumentException>(() =>
-            svc.GetOrGenerateEntryAsync(today, force: false));
+        var act = () => svc.GetOrGenerateEntryAsync(today, force: false);
+
+        await act.Should().ThrowExactlyAsync<ArgumentException>();
     }
 
     // ── Future date is rejected ───────────────────────────────────────────
@@ -113,8 +111,9 @@ public class DiaryServiceTests
         var (_, _, svc) = Build();
         var future = DateOnly.FromDateTime(DateTime.UtcNow).AddDays(1).ToString("yyyy-MM-dd");
 
-        await Assert.ThrowsAsync<ArgumentException>(() =>
-            svc.GetOrGenerateEntryAsync(future, force: false));
+        var act = () => svc.GetOrGenerateEntryAsync(future, force: false);
+
+        await act.Should().ThrowExactlyAsync<ArgumentException>();
     }
 
     // ── Invalid date format is rejected ───────────────────────────────────
@@ -124,8 +123,9 @@ public class DiaryServiceTests
     {
         var (_, _, svc) = Build();
 
-        await Assert.ThrowsAsync<ArgumentException>(() =>
-            svc.GetOrGenerateEntryAsync("not-a-date", force: false));
+        var act = () => svc.GetOrGenerateEntryAsync("not-a-date", force: false);
+
+        await act.Should().ThrowExactlyAsync<ArgumentException>();
     }
 
     // ── No day data throws ────────────────────────────────────────────────
@@ -139,8 +139,9 @@ public class DiaryServiceTests
         repo.GetCachedEntryContentAsync(past).Returns((string?)null);
         repo.GetDayDataAsync(past).Returns((DiaryDayData?)null);
 
-        await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            svc.GetOrGenerateEntryAsync(past, force: false));
+        var act = () => svc.GetOrGenerateEntryAsync(past, force: false);
+
+        await act.Should().ThrowExactlyAsync<InvalidOperationException>();
     }
 
     // ── Prompt includes mood annotation ──────────────────────────────────
@@ -163,9 +164,9 @@ public class DiaryServiceTests
 
         await svc.GetOrGenerateEntryAsync(past, force: false);
 
-        Assert.NotNull(capturedPrompt);
-        Assert.Contains("[noir]", capturedPrompt);
-        Assert.Contains("Dark jazz vibes", capturedPrompt);
+        capturedPrompt.Should().NotBeNull();
+        capturedPrompt.Should().Contain("[noir]");
+        capturedPrompt.Should().Contain("Dark jazz vibes");
     }
 
     // ── Normal mood has no annotation ────────────────────────────────────
@@ -188,8 +189,8 @@ public class DiaryServiceTests
 
         await svc.GetOrGenerateEntryAsync(past, force: false);
 
-        Assert.NotNull(capturedPrompt);
-        Assert.DoesNotContain("[normal]", capturedPrompt);
-        Assert.Contains("Morning folk", capturedPrompt);
+        capturedPrompt.Should().NotBeNull();
+        capturedPrompt.Should().NotContain("[normal]");
+        capturedPrompt.Should().Contain("Morning folk");
     }
 }

@@ -56,7 +56,7 @@ public static class DatabaseBaseline
             """;
 
         // Derive the EF Core product version from the assembly.
-        var efVersion = typeof(DbContext).Assembly.GetName().Version?.ToString() ?? "9.0.0";
+        var efVersion = typeof(DbContext).Assembly.GetName().Version!.ToString();
         // Get the actual migration ID from the generated snapshot class name prefix.
         stampCmd.Parameters.AddWithValue("$id",  "20260506182629_InitialSchema");
         stampCmd.Parameters.AddWithValue("$ver", efVersion);
