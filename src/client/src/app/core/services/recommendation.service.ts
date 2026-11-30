@@ -1,6 +1,7 @@
 import { Injectable } from '@angular/core';
-import { HttpClient } from '@angular/common/http';
+import { HttpClient, HttpContext } from '@angular/common/http';
 import { Observable } from 'rxjs';
+import { RETRY_ON_502 } from '../interceptors/retry-502.interceptor';
 
 export interface TrackSuggestion {
   title: string;
@@ -51,6 +52,8 @@ export class RecommendationService {
       locationContext: locationContext ?? null,
       weatherContext:  weatherContext  ?? null,
       promptSetName:   promptSetName   ?? null,
-    } satisfies RecommendationRequest);
+    } satisfies RecommendationRequest, {
+      context: new HttpContext().set(RETRY_ON_502, true),
+    });
   }
 }
