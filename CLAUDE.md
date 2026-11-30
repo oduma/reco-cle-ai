@@ -180,15 +180,7 @@ When making changes, always consider:
 If exact commands are missing, update the documentation or ask for the missing build/test commands instead of inventing elaborate workflows.
 
 ## Documentation Update Rule
-If a change materially affects:
-- architecture
-- contracts
-- provider behavior
-- ranking/explanation rules
-- secrets strategy
-- or backlog sequencing
-
-then update the relevant docs or explicitly note that documentation must be updated.
+Keep all functional specs, architecture notes, contracts, follow-ups, and As-Built implementation summaries inside **GitHub Epics and Pull Requests**—do **not** create or update markdown documentation files under `docs/` unless explicitly requested by the user.
 
 ## Existing GitHub Copilot Files
 This repository may also contain `.github/copilot-instructions.md`, `.github/instructions/*`, and `.github/agents/*` files. Those files remain useful. Treat them as complementary repository guidance, not conflicting guidance.

@@ -8,6 +8,7 @@
 
 ## 2. Shared Orchestration Rules
 - **GitHub Issues are the single source of truth:** All agent-to-agent handoffs happen through GitHub Issues, Sub-Issues, labels, and Pull Requests via the `gh` CLI—never through raw chat transcripts.
+- **No New/Edited Design Docs:** Keep all specs, architecture decisions, follow-ups, and As-Built summaries inside **GitHub Epics and PRs**—do **not** create or update markdown design/plan documents under `docs/` unless explicitly asked.
 - **Respect `.workflow-gates.json`:** Always read `.workflow-gates.json` before dispatching downstream work or enforcing human approval gates.
 - **State-Machine Labels:**
   - `epic` — Marks a DAG Phase parent issue.
