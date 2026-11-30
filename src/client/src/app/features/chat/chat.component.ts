@@ -23,15 +23,8 @@ import { SuggestionsPanelComponent } from './suggestions-panel/suggestions-panel
 import { MoodPickerComponent } from './mood-picker/mood-picker.component';
 import { BoldMarkdownPipe } from '../../core/pipes/bold-markdown.pipe';
 import { Mood } from '../../core/models/mood';
+import type { ChatMessage as Message } from './models/chat-message.model';
 
-interface Message {
-  role: 'user' | 'model';
-  text: string;
-  timestamp: Date;
-  eventId?: number;
-  hasSuggestions?: boolean;
-  mood?: Mood;
-}
 
 const PROVIDER_KEY = 'reco-provider';
 
