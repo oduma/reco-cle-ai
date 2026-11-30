@@ -1,64 +1,17 @@
 <div class="page-shell">
 
-  <header class="chat-header">
-    <img src="logo.png" alt="Reasonic" class="header-logo" />
-    <div class="chat-title-group">
-      <span class="chat-title">Reasonic</span>
-      <p class="chat-tagline">The music hiding in your mind</p>
-    </div>
-    <div class="location-display" aria-label="Current location" aria-live="polite">
-      @if (geoWeatherService.locationLabel()) {
-        <mat-icon aria-hidden="true">location_on</mat-icon>
-        <span>{{ geoWeatherService.locationLabel() }}</span>
-      }
-    </div>
-
-    @if (promptSetService.promptSets().length > 0) {
-      <mat-form-field class="prompt-set-selector" appearance="outline" subscriptSizing="dynamic">
-        <mat-select
-          [value]="promptSetService.activePromptSet()?.name"
-          (selectionChange)="onPromptSetChange($event.value)"
-          aria-label="Active prompt set">
-          @for (ps of promptSetService.promptSets(); track ps.id) {
-            <mat-option [value]="ps.name">{{ ps.name }}</mat-option>
-          }
-        </mat-select>
-      </mat-form-field>
-    }
-
-    <div class="memory-widget" [class.memory-widget--disabled]="sessionDisabled()" aria-label="Session memory usage">
-      <span class="memory-label">{{ sessionDisabled() ? '0/0' : memoryUsed() + '/' + memoryTotal() }}</span>
-      <div class="memory-bar" [style.--fill]="sessionDisabled() ? 0 : memoryFill()" [class.memory-bar--high]="memoryHigh() && !sessionDisabled()" role="progressbar"
-           [attr.aria-valuenow]="sessionDisabled() ? 0 : memoryUsed()" [attr.aria-valuemax]="sessionDisabled() ? 0 : memoryTotal()"></div>
-      <button
-        mat-icon-button
-        class="memory-bust-btn"
-        (click)="bustMemory()"
-        [disabled]="sessionDisabled()"
-        matTooltip="Clear session memory"
-        aria-label="Clear session memory">
-        <mat-icon>delete_sweep</mat-icon>
-      </button>
-    </div>
-
-    <button
-      mat-icon-button
-      class="diary-btn"
-      (click)="openDiary()"
-      matTooltip="Musical Diary"
-      aria-label="Open musical diary">
-      <mat-icon>auto_stories</mat-icon>
-    </button>
-
-    <button
-      mat-icon-button
-      class="settings-btn"
-      (click)="openSettings()"
-      matTooltip="Settings"
-      aria-label="Open settings">
-      <mat-icon>settings</mat-icon>
-    </button>
-  </header>
+  <app-chat-header
+    [locationLabel]="geoWeatherService.locationLabel()"
+    [promptSets]="promptSetService.promptSets()"
+    [activePromptSetName]="activePromptSetName()"
+    [memoryUsed]="memoryUsed()"
+    [memoryTotal]="memoryTotal()"
+    [sessionDisabled]="sessionDisabled()"
+    (promptSetChanged)="onPromptSetChange($event)"
+    (bustMemoryClicked)="bustMemory()"
+    (openDiaryClicked)="openDiary()"
+    (openSettingsClicked)="openSettings()"
+  />
 
   @if (usedFallback()) {
     <div class="fallback-chip" role="status" aria-live="polite">
@@ -71,114 +24,23 @@
 
     <!-- Left pane: conversation -->
     <section class="pane pane--chat" aria-label="Conversation">
-      <div class="message-list" #messageList>
-        @if (messages().length === 0 && !loading()) {
-          <div class="empty-state">
-            <img src="logo.png" class="empty-logo" aria-hidden="true" alt="" />
-            <p class="empty-prompt">What does your mind sound like today?</p>
-            @if (displayHint()) {
-              <p class="empty-hint">{{ displayHint() }}</p>
-            }
-          </div>
-        }
-
-        @for (msg of messages(); track $index) {
-          <div class="message" [class.message--user]="msg.role === 'user'" [class.message--model]="msg.role === 'model'">
-            @if (msg.role === 'model') {
-              <div class="model-msg-group">
-                <div class="message-bubble"
-                     [class.message-bubble--active]="msg.eventId !== undefined && msg.eventId === activeReplyId()"
-                     [class.message-bubble--has-rewind]="msg.hasSuggestions && msg.eventId !== undefined && msg.eventId !== activeReplyId()"
-                     [class.message-bubble--clamped]="isTruncated($index)"
-                     [attr.data-msg-index]="$index">
-                  @if (msg.hasSuggestions && msg.eventId !== undefined && msg.eventId !== activeReplyId()) {
-                    <button mat-icon-button class="rewind-btn"
-                            (click)="activateReply(msg.eventId!)"
-                            matTooltip="Show these suggestions"
-                            aria-label="Show suggestions for this reply">
-                      <mat-icon>history</mat-icon>
-                    </button>
-                  }
-                  <div [innerHTML]="msg.text | boldMarkdown"></div>
-                  <span class="message-time">{{ formatMessageTime(msg.timestamp) }}</span>
-                </div>
-                @if (showToggle($index)) {
-                  <button class="show-more-btn" type="button" (click)="toggleExpand($index)">
-                    {{ expandedBubbles().has($index) ? 'Show Less' : 'Show More...' }}
-                  </button>
-                }
-              </div>
-            } @else {
-              <div class="message-bubble">
-                <app-mood-picker
-                  class="mood-badge"
-                  [currentMood]="msg.mood ?? 'normal'"
-                  (moodSelected)="onMoodSelected($event, msg)" />
-                <span>{{ msg.text }}</span>
-                <span class="message-time">{{ formatMessageTime(msg.timestamp) }}</span>
-              </div>
-            }
-          </div>
-        }
-
-        @if (loading()) {
-          <div class="message message--model">
-            <div class="message-bubble message-bubble--loading" role="status" aria-live="polite">
-              <div class="loading-row">
-                <mat-icon class="loading-icon" aria-hidden="true">music_note</mat-icon>
-                <span class="loading-phrase">{{ loadingPhrase() }}</span>
-              </div>
-              @if (retryNotice()) {
-                <span class="retry-notice">{{ retryNotice() }}</span>
-              }
-            </div>
-          </div>
-        }
-
-        @if (error()) {
-          <div class="error-banner" [class.error-banner--rate-limit]="errorIsRateLimit()" role="alert">
-            <mat-icon aria-hidden="true">{{ errorIsRateLimit() ? 'schedule' : 'error_outline' }}</mat-icon>
-            <span>{{ error() }}</span>
-          </div>
-        }
-      </div>
-
-      <div class="input-area">
-        <mat-form-field class="prompt-field" appearance="outline" subscriptSizing="dynamic">
-          <input
-            #promptInput
-            matInput
-            [value]="prompt()"
-            (input)="updatePrompt($event)"
-            (keydown)="onKeydown($event)"
-            [disabled]="loading()"
-            placeholder="Speak your mind if you want to hear me"
-            aria-label="Music prompt"
-          />
-        </mat-form-field>
-        <button
-          mat-icon-button
-          class="lightbulb-btn"
-          [matMenuTriggerFor]="suggestionsMenu"
-          [disabled]="loading()"
-          aria-label="Browse suggestions"
-        >
-          <mat-icon>lightbulb</mat-icon>
-        </button>
-        <mat-menu #suggestionsMenu yPosition="above">
-          @for (line of tryLines(); track line) {
-            <button mat-menu-item (click)="selectSuggestion(line)">{{ line }}</button>
-          }
-        </mat-menu>
-        <button
-          mat-fab
-          (click)="send()"
-          [disabled]="!prompt().trim() || loading()"
-          aria-label="Send message"
-        >
-          <mat-icon>send</mat-icon>
-        </button>
-      </div>
+      <app-message-list
+        [messages]="messages()"
+        [loading]="loading()"
+        [loadingPhrase]="loadingPhrase.phrase()"
+        [retryNotice]="retryStatus.retryNotice()"
+        [error]="error()"
+        [errorIsRateLimit]="errorIsRateLimit()"
+        [activeReplyId]="activeReplyId()"
+        [displayHint]="displayHint()"
+        (moodSelected)="onMoodSelected($event.mood, $event.message)"
+        (activateReply)="activateReply($event)"
+      />
+      <app-prompt-input
+        [loading]="loading()"
+        [tryLines]="tryLines()"
+        (promptSubmitted)="onPromptSubmitted($event)"
+      />
     </section>
 
     <!-- Draggable divider -->
@@ -192,14 +54,14 @@
           [loading]="suggestionsLoading()"
           [error]="suggestionsError()"
           [message]="suggestionsMessage()"
-          [loadingLabel]="loadingPhrase()"
+          [loadingLabel]="loadingPhrase.phrase()"
           [clementineUnavailable]="clementineUnavailable()"
         />
       } @else {
         <div class="reco-empty-state">
           <mat-icon aria-hidden="true">queue_music</mat-icon>
           @if (loading()) {
-            <p class="reco-loading-text" role="status" aria-live="polite">{{ loadingPhrase() }}</p>
+            <p class="reco-loading-text" role="status" aria-live="polite">{{ loadingPhrase.phrase() }}</p>
           } @else {
             <p>This is where your mind's music will take shape.</p>
           }

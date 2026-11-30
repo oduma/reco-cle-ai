@@ -1,13 +1,7 @@
-import { Component, computed, signal, ViewChild, ElementRef, AfterViewChecked, AfterViewInit, OnDestroy, OnInit, effect, HostListener, NgZone } from '@angular/core';
-import { MatButtonModule } from '@angular/material/button';
+import { Component, computed, signal, ViewChild, ElementRef, OnDestroy, OnInit, effect, HostListener, inject } from '@angular/core';
 import { MatDialog, MatDialogModule } from '@angular/material/dialog';
-import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatIconModule } from '@angular/material/icon';
-import { MatInputModule } from '@angular/material/input';
-import { MatMenuModule } from '@angular/material/menu';
-import { MatSelectModule } from '@angular/material/select';
-import { MatTooltipModule } from '@angular/material/tooltip';
-import { firstValueFrom, retry, throwError, timer } from 'rxjs';
+import { firstValueFrom } from 'rxjs';
 import {
   RecommendationService,
   TrackSuggestion,
@@ -17,70 +11,52 @@ import { SessionService } from '../../core/services/session.service';
 import { SettingsService } from '../../core/services/settings.service';
 import { GeoWeatherService } from '../../core/services/geo-weather.service';
 import { PromptSetService } from '../../core/services/prompt-set.service';
+import { RetryStatusService } from '../../core/services/retry-status.service';
 import { SettingsModalComponent } from '../settings/settings-modal.component';
 import { MusicalDiaryModalComponent } from '../diary/musical-diary-modal/musical-diary-modal.component';
 import { SuggestionsPanelComponent } from './suggestions-panel/suggestions-panel.component';
-import { MoodPickerComponent } from './mood-picker/mood-picker.component';
-import { BoldMarkdownPipe } from '../../core/pipes/bold-markdown.pipe';
+import { ChatHeaderComponent } from './chat-header/chat-header.component';
+import { MessageListComponent } from './message-list/message-list.component';
+import { PromptInputComponent } from './prompt-input/prompt-input.component';
+import { LoadingPhraseService } from './services/loading-phrase.service';
 import { Mood } from '../../core/models/mood';
-import type { ChatMessage as Message } from './models/chat-message.model';
-
+import type { ChatMessage } from './models/chat-message.model';
 
 const PROVIDER_KEY = 'reco-provider';
-
-const LOADING_PHRASES = [
-  'Holding the note',
-  'Staying on the downbeat',
-  'Lingering in the intro',
-  'Looping the pre‑chorus',
-  'Riding the sustain pedal',
-  'Tuning up forever',
-  'Hovering on the fermata',
-  'Chilling in the green room',
-  'Stuck in soundcheck mode',
-  'Spinning the vinyl before the needle drops',
-  'Hanging on the last chord',
-  'Paused between tracks',
-  'Letting the beat simmer',
-  'Idling in the bridge',
-  'Waiting for the bass to kick in',
-  'Floating in reverb',
-  'Queued in the playlist',
-  'Stuck in the encore gap',
-  'Listening to the orchestra warm up',
-  'Waiting for the DJ to unmute',
-];
 
 // Minimum right-pane width so at least one card is always visible
 const ONE_CARD_MIN_PX = 220;
 const SPLIT_MIN_PCT   = 25;
 
+/** Smart container: orchestrates session, prompt sets, recommendations, dialogs and the split layout. */
 @Component({
   selector: 'app-chat',
   standalone: true,
   imports: [
-    MatButtonModule,
     MatDialogModule,
-    MatFormFieldModule,
     MatIconModule,
-    MatInputModule,
-    MatMenuModule,
-    MatSelectModule,
-    MatTooltipModule,
     SuggestionsPanelComponent,
-    MoodPickerComponent,
-    BoldMarkdownPipe,
+    ChatHeaderComponent,
+    MessageListComponent,
+    PromptInputComponent,
   ],
+  providers: [LoadingPhraseService],
   templateUrl: './chat.component.html',
   styleUrl: './chat.component.scss',
 })
-export class ChatComponent implements OnInit, AfterViewInit, AfterViewChecked, OnDestroy {
-  @ViewChild('messageList')    private messageListRef!: ElementRef<HTMLElement>;
-  @ViewChild('promptInput')    private promptInputRef!: ElementRef<HTMLInputElement>;
+export class ChatComponent implements OnInit, OnDestroy {
   @ViewChild('splitContainer') private containerRef!: ElementRef<HTMLElement>;
 
-  protected messages = signal<Message[]>([]);
-  protected prompt = signal('');
+  private readonly recommendationService = inject(RecommendationService);
+  private readonly sessionService = inject(SessionService);
+  private readonly settingsService = inject(SettingsService);
+  private readonly dialog = inject(MatDialog);
+  protected readonly geoWeatherService = inject(GeoWeatherService);
+  protected readonly promptSetService = inject(PromptSetService);
+  protected readonly retryStatus = inject(RetryStatusService);
+  protected readonly loadingPhrase = inject(LoadingPhraseService);
+
+  protected messages = signal<ChatMessage[]>([]);
   protected loading = signal(false);
   protected error = signal<string | null>(null);
   protected errorIsRateLimit = signal(false);
@@ -92,18 +68,9 @@ export class ChatComponent implements OnInit, AfterViewInit, AfterViewChecked, O
   protected hasSuggestions = signal(false);
 
   protected activeReplyId = signal<number | null>(null);
-  protected retryNotice = signal<string | null>(null);
 
-  // Show More / Show Less bubble truncation
-  protected truncatedBubbles = signal<Set<number>>(new Set());
-  protected expandedBubbles  = signal<Set<number>>(new Set());
-  private   bubbleNaturalHeights = new Map<number, number>();
-  private   resizeObserver?: ResizeObserver;
-  private   pendingMeasure = false;
-
-  protected loadingPhrase = signal(LOADING_PHRASES[0]);
-  protected tryLines     = signal<string[]>([]);
-  protected displayHint  = signal('');
+  protected tryLines    = signal<string[]>([]);
+  protected displayHint = signal('');
 
   protected provider = signal<Provider>(
     (localStorage.getItem(PROVIDER_KEY) as Provider) ?? 'gemini'
@@ -115,11 +82,8 @@ export class ChatComponent implements OnInit, AfterViewInit, AfterViewChecked, O
 
   protected memoryUsed  = signal(0);
   protected memoryTotal = signal(25);
-  protected memoryFill  = computed(() =>
-    this.memoryTotal() > 0 ? this.memoryUsed() / this.memoryTotal() : 0
-  );
-  protected memoryHigh     = computed(() => this.memoryFill() > 0.8);
   protected sessionDisabled = computed(() => this.promptSetService.activePromptSet()?.useSession === false);
+  protected activePromptSetName = computed(() => this.promptSetService.activePromptSet()?.name ?? null);
 
   // Split-pane divider
   protected splitPercent = signal(40);
@@ -131,33 +95,14 @@ export class ChatComponent implements OnInit, AfterViewInit, AfterViewChecked, O
     this.suggestionsMessage()?.includes('local library is currently unavailable') === true
   );
 
-  private shouldScroll = false;
-  private shouldFocusInput = false;
-  private typewriterTimeout: ReturnType<typeof setTimeout> | null = null;
   private fallbackTimer: ReturnType<typeof setTimeout> | null = null;
 
-  private readonly RETRY_DELAYS = [3000, 5000, 7000, 10000];
-
-  // Prompt history (terminal-style up/down navigation)
-  private readonly HISTORY_LIMIT = 50;
-  private promptHistory: string[] = [];
-  private historyIndex = -1;
-  private currentDraft = '';
-
-  constructor(
-    private recommendationService: RecommendationService,
-    private sessionService: SessionService,
-    private settingsService: SettingsService,
-    protected geoWeatherService: GeoWeatherService,
-    protected promptSetService: PromptSetService,
-    private dialog: MatDialog,
-    private ngZone: NgZone,
-  ) {
+  constructor() {
     effect(() => {
       if (this.loading()) {
-        this.typewriterStart(this.randomPhrase());
+        this.loadingPhrase.start();
       } else {
-        this.typewriterStop();
+        this.loadingPhrase.stop();
       }
     });
   }
@@ -194,45 +139,15 @@ export class ChatComponent implements OnInit, AfterViewInit, AfterViewChecked, O
     }
   }
 
-  ngAfterViewInit(): void {
-    this.focusPromptInput();
-    if (typeof ResizeObserver !== 'undefined') {
-      this.resizeObserver = new ResizeObserver(() =>
-        this.ngZone.run(() => this.recomputeTruncation()));
-      const el = this.messageListRef?.nativeElement;
-      if (el) this.resizeObserver.observe(el);
-    }
-  }
-
   ngOnDestroy(): void {
-    this.typewriterStop();
     if (this.fallbackTimer !== null) clearTimeout(this.fallbackTimer);
-    this.resizeObserver?.disconnect();
-  }
-
-  ngAfterViewChecked(): void {
-    if (this.shouldScroll) {
-      this.scrollToBottom();
-      this.shouldScroll = false;
-    }
-    if (this.shouldFocusInput) {
-      this.shouldFocusInput = false;
-      setTimeout(() => this.promptInputRef?.nativeElement?.focus(), 0);
-    }
-    if (!this.pendingMeasure) {
-      this.pendingMeasure = true;
-      Promise.resolve().then(() => {
-        this.pendingMeasure = false;
-        this.measureNewBubbles();
-      });
-    }
   }
 
   // ── Divider drag ─────────────────────────────────────────────────────────────
 
   protected onDividerMousedown(event: MouseEvent): void {
     this.dragging = true;
-    this.containerWidth = this.containerRef?.nativeElement?.getBoundingClientRect().width ?? 0;
+    this.containerWidth = this.containerRef.nativeElement.getBoundingClientRect().width;
     event.preventDefault();
   }
 
@@ -250,7 +165,7 @@ export class ChatComponent implements OnInit, AfterViewInit, AfterViewChecked, O
     this.dragging = false;
   }
 
-  // ── Existing methods ──────────────────────────────────────────────────────────
+  // ── Settings / memory / prompt sets ──────────────────────────────────────────
 
   private loadEnvSettings(): void {
     this.settingsService.getSettings().subscribe({
@@ -307,9 +222,6 @@ export class ChatComponent implements OnInit, AfterViewInit, AfterViewChecked, O
     this.suggestionsError.set(false);
     this.suggestionsMessage.set(null);
     this.activeReplyId.set(null);
-    this.bubbleNaturalHeights.clear();
-    this.truncatedBubbles.set(new Set());
-    this.expandedBubbles.set(new Set());
 
     if (!ps || !ps.useSession) {
       this.memoryUsed.set(0);
@@ -321,6 +233,8 @@ export class ChatComponent implements OnInit, AfterViewInit, AfterViewChecked, O
     this.refreshMemory();
     await this.hydrate();
   }
+
+  // ── Dialogs ──────────────────────────────────────────────────────────────────
 
   protected openSettings(): void {
     this.dialog.open(SettingsModalComponent, {
@@ -344,45 +258,16 @@ export class ChatComponent implements OnInit, AfterViewInit, AfterViewChecked, O
     });
   }
 
-  protected isTruncated(index: number): boolean {
-    return this.truncatedBubbles().has(index) && !this.expandedBubbles().has(index);
-  }
+  // ── Requests ─────────────────────────────────────────────────────────────────
 
-  protected showToggle(index: number): boolean {
-    return this.truncatedBubbles().has(index);
-  }
-
-  protected toggleExpand(index: number): void {
-    this.expandedBubbles.update(s => {
-      const next = new Set(s);
-      if (next.has(index)) next.delete(index); else next.add(index);
-      return next;
-    });
-  }
-
-  protected send(): void {
-    const text = this.prompt().trim();
-    if (!text || this.loading()) return;
-
-    if (this.promptHistory[this.promptHistory.length - 1] !== text) {
-      this.promptHistory.push(text);
-      if (this.promptHistory.length > this.HISTORY_LIMIT) this.promptHistory.shift();
-    }
-    this.historyIndex = -1;
-    this.currentDraft = '';
-
-    this.prompt.set('');
+  protected onPromptSubmitted(text: string): void {
     this._executeRequest(text, 'normal');
   }
 
-  protected onMoodSelected(mood: Mood, msg: Message): void {
+  protected onMoodSelected(mood: Mood, msg: ChatMessage): void {
     if (mood === (msg.mood ?? 'normal')) return;
-    this.resendWithMood(msg.text, mood);
-  }
-
-  protected resendWithMood(originalText: string, mood: Mood): void {
     if (this.loading()) return;
-    this._executeRequest(originalText, mood);
+    this._executeRequest(msg.text, mood);
   }
 
   private _executeRequest(displayText: string, mood: Mood): void {
@@ -391,119 +276,52 @@ export class ChatComponent implements OnInit, AfterViewInit, AfterViewChecked, O
     this.loading.set(true);
     this.error.set(null);
     this.errorIsRateLimit.set(false);
-    this.retryNotice.set(null);
     this.usedFallback.set(false);
-    this.shouldScroll = true;
 
     this.suggestionsLoading.set(true);
     this.suggestionsError.set(false);
     this.suggestionsMessage.set(null);
     this.hasSuggestions.set(true);
 
-    const locationCtx  = this.useLocation() ? this.geoWeatherService.locationContext() : null;
-    const weatherCtx   = this.useWeather()  ? this.geoWeatherService.weatherContext()  : null;
-    const promptSetName = this.promptSetService.activePromptSet()?.name ?? null;
+    const locationCtx   = this.useLocation() ? this.geoWeatherService.locationContext() : null;
+    const weatherCtx    = this.useWeather()  ? this.geoWeatherService.weatherContext()  : null;
+    const promptSetName = this.activePromptSetName();
 
-    this.recommendationService.getRecommendations(displayText, this.provider(), mood, locationCtx, weatherCtx, promptSetName).pipe(
-      retry({
-        count: 4,
-        delay: (err, retryCount) => {
-          if (!this.isRetryableError(err)) return throwError(() => err);
-          this.retryNotice.set(`The AI is a bit busy right now… retrying (${retryCount}/4)`);
-          return timer(this.RETRY_DELAYS[retryCount - 1]);
+    this.recommendationService
+      .getRecommendations(displayText, this.provider(), mood, locationCtx, weatherCtx, promptSetName)
+      .subscribe({
+        next: response => {
+          this.activeReplyId.set(response.aiReplyEventId);
+          this.messages.update(msgs => [
+            ...msgs,
+            {
+              role: 'model',
+              text: response.narrative,
+              timestamp: new Date(),
+              eventId: response.aiReplyEventId,
+              hasSuggestions: response.suggestions.length > 0,
+            },
+          ]);
+          this.suggestions.set(response.suggestions);
+          this.suggestionsMessage.set(response.message);
+          this.loading.set(false);
+          this.suggestionsLoading.set(false);
+          this.refreshMemory();
+
+          if (response.usedFallback) {
+            this.usedFallback.set(true);
+            if (this.fallbackTimer !== null) clearTimeout(this.fallbackTimer);
+            this.fallbackTimer = setTimeout(() => this.usedFallback.set(false), 8000);
+          }
         },
-      }),
-    ).subscribe({
-      next: response => {
-        this.retryNotice.set(null);
-        this.activeReplyId.set(response.aiReplyEventId);
-        this.messages.update(msgs => [
-          ...msgs,
-          {
-            role: 'model',
-            text: response.narrative,
-            timestamp: new Date(),
-            eventId: response.aiReplyEventId,
-            hasSuggestions: response.suggestions.length > 0,
-          },
-        ]);
-        this.suggestions.set(response.suggestions);
-        this.suggestionsMessage.set(response.message);
-        this.loading.set(false);
-        this.suggestionsLoading.set(false);
-        this.refreshMemory();
-        this.shouldScroll = true;
-        this.focusPromptInput();
-
-        if (response.usedFallback) {
-          this.usedFallback.set(true);
-          if (this.fallbackTimer !== null) clearTimeout(this.fallbackTimer);
-          this.fallbackTimer = setTimeout(() => this.usedFallback.set(false), 8000);
-        }
-      },
-      error: err => {
-        this.retryNotice.set(null);
-        const isRateLimit = err.status === 429;
-        this.errorIsRateLimit.set(isRateLimit);
-        this.error.set(err.error?.error ?? 'Something went wrong. Please try again.');
-        this.loading.set(false);
-        this.suggestionsError.set(true);
-        this.suggestionsLoading.set(false);
-        this.focusPromptInput();
-      },
-    });
-  }
-
-  protected onKeydown(event: KeyboardEvent): void {
-    if (event.key === 'Enter' && !event.shiftKey) {
-      event.preventDefault();
-      this.send();
-      return;
-    }
-
-    if (event.key === 'ArrowUp') {
-      if (this.promptHistory.length === 0) return;
-      event.preventDefault();
-      if (this.historyIndex === -1) {
-        this.currentDraft = this.prompt();
-      }
-      this.historyIndex = this.historyIndex === -1
-        ? this.promptHistory.length - 1
-        : Math.max(0, this.historyIndex - 1);
-      this.prompt.set(this.promptHistory[this.historyIndex]);
-      return;
-    }
-
-    if (event.key === 'ArrowDown') {
-      if (this.historyIndex === -1) return;
-      event.preventDefault();
-      this.historyIndex++;
-      if (this.historyIndex >= this.promptHistory.length) {
-        this.historyIndex = -1;
-        this.prompt.set(this.currentDraft);
-      } else {
-        this.prompt.set(this.promptHistory[this.historyIndex]);
-      }
-      return;
-    }
-  }
-
-  protected updatePrompt(event: Event): void {
-    this.historyIndex = -1;
-    this.prompt.set((event.target as HTMLInputElement).value);
-  }
-
-  protected selectSuggestion(text: string): void {
-    this.prompt.set(text);
-    this.send();
-  }
-
-  protected formatMessageTime(ts: Date): string {
-    const now = new Date();
-    const pad = (n: number) => n.toString().padStart(2, '0');
-    const hm = `${pad(ts.getHours())}:${pad(ts.getMinutes())}`;
-    if (ts.toDateString() === now.toDateString()) return hm;
-    return `${pad(ts.getDate())}/${pad(ts.getMonth() + 1)}/${ts.getFullYear()} ${hm}`;
+        error: err => {
+          this.errorIsRateLimit.set(err.status === 429);
+          this.error.set(err.error?.error ?? 'Something went wrong. Please try again.');
+          this.loading.set(false);
+          this.suggestionsError.set(true);
+          this.suggestionsLoading.set(false);
+        },
+      });
   }
 
   protected activateReply(eventId: number): void {
@@ -535,10 +353,6 @@ export class ChatComponent implements OnInit, AfterViewInit, AfterViewChecked, O
       const history = await firstValueFrom(this.sessionService.getHistory());
       if (history.turns.length === 0) return;
 
-      this.bubbleNaturalHeights.clear();
-      this.truncatedBubbles.set(new Set());
-      this.expandedBubbles.set(new Set());
-
       this.messages.set(history.turns.map(t => ({
         role: t.role,
         text: t.text,
@@ -549,7 +363,6 @@ export class ChatComponent implements OnInit, AfterViewInit, AfterViewChecked, O
       })));
 
       this.activeReplyId.set(history.activeReplyId);
-      this.shouldScroll = true;
 
       if (history.activeReplyId != null) {
         this.hasSuggestions.set(true);
@@ -566,80 +379,5 @@ export class ChatComponent implements OnInit, AfterViewInit, AfterViewChecked, O
     } catch {
       // silently fail — app works without history
     }
-  }
-
-  private typewriterStart(phrase: string): void {
-    this.typewriterStop();
-    this.typeChar(phrase, 0);
-  }
-
-  private typeChar(phrase: string, i: number): void {
-    this.loadingPhrase.set(phrase.slice(0, i));
-    if (i < phrase.length) {
-      this.typewriterTimeout = setTimeout(() => this.typeChar(phrase, i + 1), 45);
-    } else {
-      this.typewriterTimeout = setTimeout(() => this.typewriterStart(this.randomPhrase()), 1000);
-    }
-  }
-
-  private typewriterStop(): void {
-    if (this.typewriterTimeout !== null) {
-      clearTimeout(this.typewriterTimeout);
-      this.typewriterTimeout = null;
-    }
-  }
-
-  private randomPhrase(): string {
-    return LOADING_PHRASES[Math.floor(Math.random() * LOADING_PHRASES.length)];
-  }
-
-  private focusPromptInput(): void {
-    this.shouldFocusInput = true;
-  }
-
-  // Only 502 (gateway busy / AI overloaded) is treated as transient and retried.
-  private isRetryableError(err: unknown): boolean {
-    return (err as { status?: number })?.status === 502;
-  }
-
-  private measureNewBubbles(): void {
-    const listEl = this.messageListRef?.nativeElement;
-    if (!listEl) return;
-    const threshold = window.innerHeight * 0.5;
-    let changed = false;
-
-    listEl.querySelectorAll<HTMLElement>('[data-msg-index]').forEach(el => {
-      const idx = parseInt(el.dataset['msgIndex'] ?? '-1', 10);
-      if (idx < 0 || this.bubbleNaturalHeights.has(idx)) return;
-      this.bubbleNaturalHeights.set(idx, el.scrollHeight);
-      changed = true;
-    });
-
-    if (changed) this.recomputeTruncation(threshold);
-  }
-
-  private recomputeTruncation(threshold = window.innerHeight * 0.5): void {
-    const msgs = this.messages();
-    const truncated = new Set<number>();
-    for (const [idx, h] of this.bubbleNaturalHeights) {
-      if (idx < msgs.length && msgs[idx].role === 'model' && h > threshold) {
-        truncated.add(idx);
-      }
-    }
-    const current = this.truncatedBubbles();
-    if (!ChatComponent.setsEqual(truncated, current)) {
-      this.truncatedBubbles.set(truncated);
-    }
-  }
-
-  private static setsEqual(a: Set<number>, b: Set<number>): boolean {
-    if (a.size !== b.size) return false;
-    for (const v of a) if (!b.has(v)) return false;
-    return true;
-  }
-
-  private scrollToBottom(): void {
-    const el = this.messageListRef?.nativeElement;
-    if (el) el.scrollTop = el.scrollHeight;
   }
 }
