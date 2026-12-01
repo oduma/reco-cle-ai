@@ -88,13 +88,10 @@ public sealed class SliceHooksTests
         "EnvironmentalContext",
     };
 
-    // Hooks still in their Phase 2 "registers nothing" state. SettingsAndPrompts (Phase 3A #41),
-    // MusicalDiary (Phase 3A #42), SessionHistory (Phase 3B #50), Recommendations (Phase 3B #51) and
-    // LibraryIntegration (Phase 3B #52, #53) now register their adapters; see their *ServiceCollectionExtensionsTests.cs.
-    public static TheoryData<string> PlaceholderHookNames => new()
-    {
-        "EnvironmentalContext",
-    };
+    // No hook remains in its Phase 2 "registers nothing" state: SettingsAndPrompts (Phase 3A #41),
+    // MusicalDiary (Phase 3A #42), SessionHistory (Phase 3B #50), Recommendations (Phase 3B #51),
+    // LibraryIntegration (Phase 3B #52, #53) and EnvironmentalContext (Phase 3C #60) all register their
+    // adapters and are covered by their *ServiceCollectionExtensionsTests.cs.
 
     private static IConfiguration EmptyConfiguration() =>
         new ConfigurationBuilder().AddInMemoryCollection().Build();
@@ -112,20 +109,6 @@ public sealed class SliceHooksTests
         Hooks.Keys.Should().BeEquivalentTo(HookLocations.Keys);
         ((IEnumerable<object[]>)HookNames).Select(row => (string)row[0]).Should().BeEquivalentTo(Hooks.Keys);
         Hooks.Should().HaveCount(6);
-    }
-
-    [Theory]
-    [MemberData(nameof(PlaceholderHookNames))]
-    public void Hook_ReturnsSameInstance_AndRegistersNothingInPhase2(string hookName)
-    {
-        var services = new ServiceCollection();
-        services.AddSingleton<object>(new object()); // a pre-existing registration must survive untouched
-        var countBefore = services.Count;
-
-        var result = Hooks[hookName](services, EmptyConfiguration());
-
-        result.Should().BeSameAs(services);
-        services.Count.Should().Be(countBefore);
     }
 
     [Fact]
