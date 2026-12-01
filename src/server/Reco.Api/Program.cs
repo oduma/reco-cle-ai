@@ -1,20 +1,26 @@
+using MediatR;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Reco.Api.Hosting;
 using Reco.Api.Services;
 using Reco.Application;
+using Reco.Application.LibraryIntegration.Abstractions;
+using Reco.Application.SettingsAndPrompts.Abstractions;
+using Reco.Application.SettingsAndPrompts.Settings;
+using Reco.Domain.SettingsAndPrompts;
 using Reco.Infrastructure;
 using Reco.Infrastructure.Persistence;
 
 var builder = WebApplication.CreateBuilder(args);
 
-// Settings infrastructure — registered first so all downstream services can use IAppSettingsService
-builder.Services.AddSingleton<IAppSettingsRepository, AppSettingsRepository>();
+// Settings bridge — registered first so all downstream services can use IAppSettingsService
+// (persistence for app_settings / prompt_sets / diary_entries lives in AddInfrastructure, EF Core only).
 builder.Services.AddSingleton<IAppSettingsService, AppSettingsService>();
 builder.Services.AddSingleton<IAiPromptService, AiPromptService>();
 
 builder.Services.AddSingleton<ISessionHistoryRepository, SessionHistoryRepository>();
 builder.Services.AddSingleton<ISessionHistoryService, SessionHistoryService>();
 builder.Services.AddSingleton<ISessionContextBuilder, SessionContextBuilder>();
-builder.Services.AddSingleton<IPromptSetRepository, PromptSetRepository>();
 builder.Services.AddSingleton<IPromptSetService, PromptSetService>();
 
 builder.Services.AddHttpClient<GeminiGatewayService>();
@@ -34,10 +40,10 @@ builder.Services.AddSingleton<ILastFmGatewayService, LastFmGatewayService>();
 builder.Services.AddSingleton<ISuggestionCacheService, SuggestionCacheService>();
 builder.Services.AddSingleton<ITrackEnrichmentService, TrackEnrichmentService>();
 builder.Services.AddScoped<IRecommendationOrchestrationService, RecommendationOrchestrationService>();
-builder.Services.AddScoped<IDiaryRepository, DiaryRepository>();
-builder.Services.AddScoped<IDiaryService, DiaryService>();
 builder.Services.AddApplication();
 builder.Services.AddInfrastructure(builder.Configuration);
+builder.Services.TryAddScoped<IGeminiGateway, LegacyGeminiGatewayAdapter>();
+builder.Services.TryAddScoped<IOllamaGateway, LegacyOllamaGatewayAdapter>();
 
 builder.Services.AddControllers();
 builder.Services.AddOpenApi();
@@ -60,65 +66,49 @@ await using (var scope = app.Services.CreateAsyncScope())
     var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
     await DatabaseBaseline.StampIfNeededAsync(db);
     await db.Database.MigrateAsync();
-}
 
-// ── Settings seeding ─────────────────────────────────────────────────────────
-// Build the combined defaults dict: app-setting defaults + AI prompt defaults.
-var allDefaults = new Dictionary<string, string>(
-    AppSettingDefaults.All,
-    StringComparer.OrdinalIgnoreCase);
-foreach (var (k, v) in AiPromptDefaults.All)
-    allDefaults[k] = v;
+    // ── Settings seeding ─────────────────────────────────────────────────────
+    // Refreshes app_setting_defaults (always upsert), inserts missing defaults into app_settings
+    // (user overrides are never touched), then seeds the API keys / Clementine DB path from the
+    // environment only when absent. Once present in the DB those env vars are no longer required.
+    var sender = scope.ServiceProvider.GetRequiredService<ISender>();
+    await sender.Send(new SeedApplicationSettingsCommand(new Dictionary<string, string?>
+    {
+        [AppSettingKeys.GeminiApiKey] = app.Configuration[AppSettingKeys.GeminiApiKey],
+        [AppSettingKeys.LastFmApiKey] = app.Configuration[AppSettingKeys.LastFmApiKey],
+        [AppSettingKeys.ClementineDbPath] = app.Configuration[AppSettingKeys.ClementineDbPath],
+    }));
 
-var repo = app.Services.GetRequiredService<IAppSettingsRepository>();
+    // ── Startup checks ───────────────────────────────────────────────────────
+    // Check the effective runtime value (DB + secret env var fallback) so the warning is accurate
+    // even when the key was just seeded above. The key itself is never logged (SecretLogFormatter).
+    var settings = scope.ServiceProvider.GetRequiredService<IAppSettingsReader>();
 
-// 1. Write canonical defaults to app_setting_defaults (always UPSERT — updates on version upgrades).
-await repo.WriteDefaultsAsync(allDefaults);
+    var geminiKey = await settings.GetStringAsync(SettingKey.Create(AppSettingKeys.GeminiApiKey), "");
+    if (string.IsNullOrWhiteSpace(geminiKey))
+    {
+        app.Logger.LogWarning(
+            "GEMINI_API_KEY is not set. Configure it via the in-app settings panel " +
+            "or set GEMINI_API_KEY in .env.local for the first run. " +
+            "All chat requests will fail until it is configured.");
+    }
+    else
+    {
+        app.Logger.LogInformation("GEMINI_API_KEY configured ({KeyState})", SecretLogFormatter.Describe(geminiKey));
+    }
 
-// 2. Seed app_settings (INSERT OR IGNORE) so every non-secret setting has a DB row.
-//    Existing user overrides are never touched.
-await repo.SeedDefaultsAsync(allDefaults);
-
-// 3. One-time migration: seed API keys and machine-specific paths from env vars into app_settings.
-//    Once present in the DB, env vars for these are no longer required.
-var secretsToSeed = new[] { "GEMINI_API_KEY", "LASTFM_API_KEY", "CLEMENTINE_DB_PATH" };
-foreach (var key in secretsToSeed)
-{
-    var envValue = app.Configuration[key];
-    if (!string.IsNullOrWhiteSpace(envValue))
-        await repo.SeedDefaultsAsync(
-            new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { [key] = envValue });
-}
-
-// ── Startup checks ────────────────────────────────────────────────────────────
-// Check the effective runtime value (DB + env var fallback) so the warning is accurate
-// even when the key was just seeded from an env var above.
-var settings = app.Services.GetRequiredService<IAppSettingsService>();
-
-var geminiKey = await settings.GetStringAsync("GEMINI_API_KEY", "");
-if (string.IsNullOrWhiteSpace(geminiKey))
-{
-    app.Logger.LogWarning(
-        "GEMINI_API_KEY is not set. Configure it via the in-app settings panel " +
-        "or set GEMINI_API_KEY in .env.local for the first run. " +
-        "All chat requests will fail until it is configured.");
-}
-else
-{
-    app.Logger.LogInformation("GEMINI_API_KEY configured (starts with: {Prefix}…)", geminiKey[..4]);
-}
-
-var clementineDbPath = await settings.GetStringAsync("CLEMENTINE_DB_PATH", "");
-if (string.IsNullOrWhiteSpace(clementineDbPath) || !File.Exists(clementineDbPath))
-{
-    app.Logger.LogWarning(
-        "Clementine database copy not found at {Path}. " +
-        "Local library filtering will be unavailable until configured via the settings panel.",
-        string.IsNullOrWhiteSpace(clementineDbPath) ? "(not set)" : clementineDbPath);
-}
-else
-{
-    app.Logger.LogInformation("Clementine database copy found at {Path}", clementineDbPath);
+    var clementineDbPath = await settings.GetStringAsync(SettingKey.Create(AppSettingKeys.ClementineDbPath), "");
+    if (string.IsNullOrWhiteSpace(clementineDbPath) || !File.Exists(clementineDbPath))
+    {
+        app.Logger.LogWarning(
+            "Clementine database copy not found at {Path}. " +
+            "Local library filtering will be unavailable until configured via the settings panel.",
+            string.IsNullOrWhiteSpace(clementineDbPath) ? "(not set)" : clementineDbPath);
+    }
+    else
+    {
+        app.Logger.LogInformation("Clementine database copy found at {Path}", clementineDbPath);
+    }
 }
 
 // ── Middleware ────────────────────────────────────────────────────────────────

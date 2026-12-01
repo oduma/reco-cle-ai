@@ -88,6 +88,16 @@ public sealed class SliceHooksTests
         "EnvironmentalContext",
     };
 
+    // Hooks still in their Phase 2 "registers nothing" state. SettingsAndPrompts (Phase 3A #41) and
+    // MusicalDiary (Phase 3A #42) now register their adapters; see their *ServiceCollectionExtensionsTests.cs.
+    public static TheoryData<string> PlaceholderHookNames => new()
+    {
+        "Recommendations",
+        "SessionHistory",
+        "LibraryIntegration",
+        "EnvironmentalContext",
+    };
+
     private static IConfiguration EmptyConfiguration() =>
         new ConfigurationBuilder().AddInMemoryCollection().Build();
 
@@ -107,7 +117,7 @@ public sealed class SliceHooksTests
     }
 
     [Theory]
-    [MemberData(nameof(HookNames))]
+    [MemberData(nameof(PlaceholderHookNames))]
     public void Hook_ReturnsSameInstance_AndRegistersNothingInPhase2(string hookName)
     {
         var services = new ServiceCollection();
@@ -118,6 +128,34 @@ public sealed class SliceHooksTests
 
         result.Should().BeSameAs(services);
         services.Count.Should().Be(countBefore);
+    }
+
+    [Fact]
+    public void SettingsAndPromptsHook_ReturnsSameInstance_AndAddsItsThreeAdapters()
+    {
+        var services = new ServiceCollection();
+        services.AddSingleton<object>(new object()); // a pre-existing registration must survive untouched
+        var countBefore = services.Count;
+
+        var result = Hooks["SettingsAndPrompts"](services, EmptyConfiguration());
+
+        result.Should().BeSameAs(services);
+        services.Count.Should().Be(countBefore + 3);
+        services[0].ServiceType.Should().Be(typeof(object));
+    }
+
+    [Fact]
+    public void MusicalDiaryHook_ReturnsSameInstance_AndAddsItsRepository()
+    {
+        var services = new ServiceCollection();
+        services.AddSingleton<object>(new object()); // a pre-existing registration must survive untouched
+        var countBefore = services.Count;
+
+        var result = Hooks["MusicalDiary"](services, EmptyConfiguration());
+
+        result.Should().BeSameAs(services);
+        services.Count.Should().Be(countBefore + 1);
+        services[0].ServiceType.Should().Be(typeof(object));
     }
 
     [Theory]

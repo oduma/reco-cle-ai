@@ -1,59 +1,63 @@
-using Reco.Api.Models;
+using MediatR;
+using Reco.Application.SettingsAndPrompts.PromptSets;
+using ApiPromptSet = Reco.Api.Models.PromptSet;
+using DomainPromptSet = Reco.Domain.SettingsAndPrompts.PromptSet;
 
 namespace Reco.Api.Services;
 
-public class PromptSetService : IPromptSetService
+/// <summary>
+/// Legacy <see cref="IPromptSetService"/> bridge onto the Phase 3A prompt set handlers
+/// (Epic #2 FR-5.4). Registered as a Singleton, so each call opens its own async scope to resolve the
+/// scoped <see cref="ISender"/> (no captive dependency).
+/// </summary>
+/// <remarks>
+/// Lifecycle rules (uniqueness, active-pointer re-pointing, re-creating "Default") live in the handlers,
+/// which throw <c>PromptSetNotFoundException</c>, <c>PromptSetConflictException</c> or
+/// <c>DomainException</c> where the legacy ADO.NET code silently no-oped or hit a SQLite constraint.
+/// </remarks>
+public sealed class PromptSetService(IServiceScopeFactory scopeFactory) : IPromptSetService
 {
-    private readonly IPromptSetRepository  _repo;
-    private readonly IAppSettingsRepository _settingsRepo;
-
-    private const string ActiveKey   = "ACTIVE_PROMPT_SET_NAME";
-    private const string DefaultName = "Default";
-
-    public PromptSetService(IPromptSetRepository repo, IAppSettingsRepository settingsRepo)
+    public async Task<IReadOnlyList<ApiPromptSet>> GetAllAsync()
     {
-        _repo         = repo;
-        _settingsRepo = settingsRepo;
+        var sets = await SendAsync(new GetAllPromptSetsQuery());
+        return [.. sets.Select(ToApi)];
     }
 
-    public Task<IReadOnlyList<PromptSet>> GetAllAsync()         => _repo.GetAllAsync();
-    public Task<PromptSet?> GetByNameAsync(string name)         => _repo.GetByNameAsync(name);
-    public Task<PromptSet?> GetByIdAsync(int id)                => _repo.GetByIdAsync(id);
-    public Task<PromptSet> CreateAsync(string name, bool useSession, string prompt) =>
-        _repo.CreateAsync(name, useSession, prompt);
-    public Task<PromptSet> UpdateAsync(int id, string name, bool useSession, string prompt) =>
-        _repo.UpdateAsync(id, name, useSession, prompt);
+    public async Task<ApiPromptSet?> GetByNameAsync(string name) =>
+        ToApiOrNull(await SendAsync(new GetPromptSetByNameQuery(name)));
+
+    public async Task<ApiPromptSet?> GetByIdAsync(int id) =>
+        ToApiOrNull(await SendAsync(new GetPromptSetByIdQuery(id)));
+
+    public async Task<ApiPromptSet> CreateAsync(string name, bool useSession, string recommendationPrompt) =>
+        ToApi(await SendAsync(new CreatePromptSetCommand(name, useSession, recommendationPrompt)));
+
+    public async Task<ApiPromptSet> UpdateAsync(int id, string name, bool useSession, string recommendationPrompt) =>
+        ToApi(await SendAsync(new UpdatePromptSetCommand(id, name, useSession, recommendationPrompt)));
 
     public async Task DeleteAsync(int id)
     {
-        var ps = await _repo.GetByIdAsync(id);
-        if (ps is null) return;
-
-        await _repo.DeleteAsync(id);
-
-        // If the active prompt set was just deleted, switch to the first remaining one
-        var activeName = await GetActivePromptSetNameAsync();
-        if (!string.Equals(activeName, ps.Name, StringComparison.OrdinalIgnoreCase)) return;
-
-        var remaining = await _repo.GetAllAsync();
-        if (remaining.Count > 0)
-        {
-            await SetActivePromptSetNameAsync(remaining[0].Name);
-        }
-        else
-        {
-            // No sets remain — recreate Default so the app always has at least one
-            await _repo.CreateAsync(DefaultName, true, string.Empty);
-            await SetActivePromptSetNameAsync(DefaultName);
-        }
+        await using var scope = scopeFactory.CreateAsyncScope();
+        await scope.ServiceProvider.GetRequiredService<ISender>().Send(new DeletePromptSetCommand(id));
     }
 
-    public async Task<string> GetActivePromptSetNameAsync()
+    public Task<string> GetActivePromptSetNameAsync() => SendAsync(new GetActivePromptSetNameQuery());
+
+    public async Task SetActivePromptSetNameAsync(string name)
     {
-        var value = await _settingsRepo.GetAsync(ActiveKey);
-        return value ?? DefaultName;
+        await using var scope = scopeFactory.CreateAsyncScope();
+        await scope.ServiceProvider.GetRequiredService<ISender>().Send(new SetActivePromptSetCommand(name));
     }
 
-    public Task SetActivePromptSetNameAsync(string name) =>
-        _settingsRepo.UpsertAsync(ActiveKey, name);
+    private async Task<TResponse> SendAsync<TResponse>(IRequest<TResponse> request)
+    {
+        await using var scope = scopeFactory.CreateAsyncScope();
+        return await scope.ServiceProvider.GetRequiredService<ISender>().Send(request);
+    }
+
+    private static ApiPromptSet? ToApiOrNull(DomainPromptSet? promptSet) =>
+        promptSet is null ? null : ToApi(promptSet);
+
+    private static ApiPromptSet ToApi(DomainPromptSet promptSet) =>
+        new(promptSet.Id, promptSet.Name.Value, promptSet.UseSession, promptSet.Template.Text);
 }

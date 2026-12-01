@@ -1,47 +1,43 @@
+using MediatR;
 using Microsoft.AspNetCore.Mvc;
 using Reco.Api.DTOs;
-using Reco.Api.Services;
+using Reco.Application.SettingsAndPrompts.Settings;
+using Reco.Domain.Common;
 
 namespace Reco.Api.Controllers;
 
+/// <summary>
+/// Thin MediatR dispatcher for the settings modal (Epic #2 FR-5.1). <c>GET /api/settings</c> returns
+/// every stored value unmasked, secrets included (Localhost Policy A1/A2).
+/// </summary>
 [ApiController]
 [Route("api/settings")]
-public class SettingsController : ControllerBase
+public class SettingsController(ISender sender) : ControllerBase
 {
-    private readonly IAppSettingsRepository _repo;
-    private readonly IAppSettingsService _settings;
-
-    public SettingsController(
-        IAppSettingsRepository repo,
-        IAppSettingsService settings)
-    {
-        _repo     = repo;
-        _settings = settings;
-    }
-
     [HttpGet]
-    public async Task<SettingsResponse> GetSettings()
+    public async Task<SettingsResponse> GetSettings(CancellationToken cancellationToken)
     {
-        var all     = await _repo.GetAllAsync();
-        var entries = all.Select(kvp => new SettingsEntry(kvp.Key, kvp.Value)).ToList();
-        return new SettingsResponse(entries);
+        var settings = await sender.Send(new GetSettingsQuery(), cancellationToken);
+        return new SettingsResponse([.. settings.Select(s => new SettingsEntry(s.Key, s.Value))]);
     }
 
     [HttpGet("defaults")]
-    public async Task<IActionResult> GetDefaults() =>
-        Ok(await _repo.GetAllDefaultsAsync());
+    public async Task<IActionResult> GetDefaults(CancellationToken cancellationToken) =>
+        Ok(await sender.Send(new GetSettingDefaultsQuery(), cancellationToken));
 
     [HttpPut]
-    public async Task<IActionResult> UpdateSettings([FromBody] UpdateSettingsRequest request)
+    public async Task<IActionResult> UpdateSettings(
+        [FromBody] UpdateSettingsRequest request,
+        CancellationToken cancellationToken)
     {
-        foreach (var (key, value) in request.Settings)
+        try
         {
-            if (string.IsNullOrWhiteSpace(value))
-                await _repo.DeleteAsync(key);
-            else
-                await _repo.UpsertAsync(key, value);
+            await sender.Send(new UpdateSettingsCommand(request.Settings), cancellationToken);
+            return NoContent();
         }
-        _settings.Invalidate();
-        return NoContent();
+        catch (DomainException ex)
+        {
+            return BadRequest(new { error = ex.Message });
+        }
     }
 }

@@ -1,58 +1,34 @@
-using System.Globalization;
+using Reco.Application.SettingsAndPrompts.Abstractions;
+using Reco.Domain.SettingsAndPrompts;
 
 namespace Reco.Api.Services;
 
-public class AppSettingsService : IAppSettingsService
+/// <summary>
+/// Legacy <see cref="IAppSettingsService"/> bridge onto the Phase 3A <see cref="IAppSettingsReader"/>
+/// (Epic #2 FR-5.4). Registered as a Singleton, so each call opens its own async scope to resolve the
+/// scoped reader (no captive dependency). Precedence rules live in the reader.
+/// </summary>
+public sealed class AppSettingsService(IServiceScopeFactory scopeFactory) : IAppSettingsService
 {
-    // Only API keys retain an environment-variable fallback after startup seeding.
-    // All other settings are read exclusively from app_settings in reasonic.db.
-    private static readonly IReadOnlySet<string> _secretKeys =
-        new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-        {
-            "GEMINI_API_KEY",
-            "LASTFM_API_KEY",
-        };
+    public Task<string> GetStringAsync(string key, string fallback) =>
+        ReadAsync(key, (reader, settingKey) => reader.GetStringAsync(settingKey, fallback));
 
-    private readonly IAppSettingsRepository _repo;
-    private readonly IConfiguration _config;
+    public Task<int> GetIntAsync(string key, int fallback) =>
+        ReadAsync(key, (reader, settingKey) => reader.GetIntAsync(settingKey, fallback));
 
-    public AppSettingsService(IAppSettingsRepository repo, IConfiguration config)
-    {
-        _repo = repo;
-        _config = config;
-    }
+    public Task<double> GetDoubleAsync(string key, double fallback) =>
+        ReadAsync(key, (reader, settingKey) => reader.GetDoubleAsync(settingKey, fallback));
 
-    public async Task<string> GetStringAsync(string key, string fallback)
-    {
-        var dbValue = await _repo.GetAsync(key);
-        if (dbValue is not null) return dbValue;
-
-        // API keys fall back to env vars so a .env.local on first run still works.
-        // All other settings are DB-only; they are seeded at startup so this branch
-        // is only reached if the DB is in an unexpected state.
-        if (_secretKeys.Contains(key))
-        {
-            var configValue = _config[key];
-            if (!string.IsNullOrEmpty(configValue)) return configValue;
-        }
-
-        return fallback;
-    }
-
-    public async Task<int> GetIntAsync(string key, int fallback)
-    {
-        var raw = await GetStringAsync(key, fallback.ToString(CultureInfo.InvariantCulture));
-        return int.TryParse(raw, out var v) ? v : fallback;
-    }
-
-    public async Task<double> GetDoubleAsync(string key, double fallback)
-    {
-        var raw = await GetStringAsync(key, fallback.ToString(CultureInfo.InvariantCulture));
-        return double.TryParse(raw, NumberStyles.Any, CultureInfo.InvariantCulture, out var v)
-            ? v
-            : fallback;
-    }
-
-    // No cache implemented; reserved for future optimisation.
+    // Values are read on every call; there is no cache to invalidate.
     public void Invalidate() { }
+
+    private async Task<T> ReadAsync<T>(string key, Func<IAppSettingsReader, SettingKey, Task<T>> read)
+    {
+        // Validate before any I/O: a blank key throws DomainException.
+        var settingKey = SettingKey.Create(key);
+
+        await using var scope = scopeFactory.CreateAsyncScope();
+        var reader = scope.ServiceProvider.GetRequiredService<IAppSettingsReader>();
+        return await read(reader, settingKey);
+    }
 }
