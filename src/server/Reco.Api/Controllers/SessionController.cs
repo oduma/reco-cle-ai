@@ -1,102 +1,101 @@
+using MediatR;
 using Microsoft.AspNetCore.Mvc;
 using Reco.Api.DTOs;
-using Reco.Api.Services;
+using Reco.Application.SessionHistory.Commands;
+using Reco.Application.SessionHistory.Models;
+using Reco.Application.SessionHistory.Queries;
+using Reco.Domain.SessionHistory;
 
 namespace Reco.Api.Controllers;
 
+/// <summary>
+/// Thin MediatR dispatcher for the conversation memory endpoints under <c>api/session</c>
+/// (Epic #3 FR-6). Routes, payloads and status codes are those of the pre-Phase-3B controller.
+/// </summary>
 [ApiController]
 [Route("api/session")]
-public class SessionController : ControllerBase
+public class SessionController(ISender sender, ILogger<SessionController> logger) : ControllerBase
 {
-    private readonly ISessionHistoryService _session;
-    private readonly ITrackEnrichmentService _trackEnrichment;
-    private readonly IPromptSetService _promptSets;
-    private readonly ILogger<SessionController> _logger;
+    private static readonly string InvalidEventTypeError =
+        $"eventType must be one of: {string.Join(", ", SessionEventRequest.AllowedEventTypes)}";
 
-    public SessionController(
-        ISessionHistoryService session,
-        ITrackEnrichmentService trackEnrichment,
-        IPromptSetService promptSets,
-        ILogger<SessionController> logger)
-    {
-        _session         = session;
-        _trackEnrichment = trackEnrichment;
-        _promptSets      = promptSets;
-        _logger          = logger;
-    }
+    private const string InvalidTrackError =
+        "title and artist are required and durationSeconds must not be negative.";
 
     [HttpPost("events")]
     public async Task<IActionResult> PostEvent(
         [FromBody] SessionEventRequest request,
         CancellationToken cancellationToken)
     {
-        if (!SessionEventRequest.AllowedEventTypes.Contains(request.EventType))
-            return BadRequest(new { error = $"eventType must be one of: {string.Join(", ", SessionEventRequest.AllowedEventTypes)}" });
+        var result = await sender.Send(
+            new LogTrackEventCommand(
+                request.EventType, request.Title, request.Artist, request.Album,
+                request.DurationSeconds, request.Timestamp),
+            cancellationToken);
 
-        var promptSetName = await _promptSets.GetActivePromptSetNameAsync();
-        var timestamp     = request.Timestamp ?? DateTimeOffset.UtcNow;
-
-        await _session.LogTrackEventAsync(
-            request.EventType, request.Artist, request.Album, request.Title,
-            request.DurationSeconds, timestamp, promptSetName);
-
-        _logger.LogInformation(
-            "[Session] Track event logged | type: {EventType} | track: {Title} · {Artist} | promptSet: {PromptSet}",
-            request.EventType, request.Title, request.Artist, promptSetName);
-
-        return NoContent();
+        switch (result)
+        {
+            case LogTrackEventResult.InvalidEventType:
+                return BadRequest(new { error = InvalidEventTypeError });
+            case LogTrackEventResult.InvalidTrack:
+                return BadRequest(new { error = InvalidTrackError });
+            default:
+                logger.LogInformation(
+                    "[Session] Track event logged | type: {EventType} | track: {Title} · {Artist}",
+                    request.EventType, request.Title, request.Artist);
+                return NoContent();
+        }
     }
 
     [HttpGet("memory")]
-    public async Task<IActionResult> GetMemory()
+    public async Task<IActionResult> GetMemory(CancellationToken cancellationToken)
     {
-        var promptSetName = await _promptSets.GetActivePromptSetNameAsync();
-        var promptSet     = await _promptSets.GetByNameAsync(promptSetName);
-        if (promptSet is { UseSession: false })
-            return Ok(new { used = 0, total = 0 });
-
-        var status = await _session.GetMemoryStatusAsync(promptSetName);
-        return Ok(new { used = status.Used, total = status.Total });
+        var window = await sender.Send(new GetSessionMemoryQuery(), cancellationToken);
+        return Ok(new { used = window.Used, total = window.Capacity });
     }
 
     [HttpDelete("memory")]
-    public async Task<IActionResult> BustMemory()
+    public async Task<IActionResult> BustMemory(CancellationToken cancellationToken)
     {
-        var promptSetName = await _promptSets.GetActivePromptSetNameAsync();
-        await _session.BustMemoryAsync(promptSetName);
-        _logger.LogInformation("[Session] Memory busted for prompt set '{PromptSet}'", promptSetName);
+        await sender.Send(new BustSessionMemoryCommand(), cancellationToken);
+        logger.LogInformation("[Session] Memory busted for the active prompt set");
         return NoContent();
     }
 
     [HttpGet("history")]
-    public async Task<IActionResult> GetHistory()
+    public async Task<ActionResult<SessionHistoryResponse>> GetHistory(CancellationToken cancellationToken)
     {
-        var promptSetName = await _promptSets.GetActivePromptSetNameAsync();
-        var history       = await _session.GetSessionHistoryAsync(promptSetName);
-        return Ok(history);
+        var snapshot = await sender.Send(new GetSessionHistoryQuery(), cancellationToken);
+        return Ok(new SessionHistoryResponse([.. snapshot.Turns.Select(ToDto)], snapshot.ActiveReplyId));
     }
 
     [HttpGet("reply/{replyId}/suggestions")]
     public async Task<IActionResult> GetSuggestions(int replyId, CancellationToken cancellationToken)
     {
-        var rawTracks = await _session.GetRawSuggestionsAsync(replyId);
-        if (rawTracks is null)
+        var enrichment = await sender.Send(new GetReplySuggestionsQuery(replyId), cancellationToken);
+        if (enrichment is null)
             return NotFound(new { error = $"No suggestions found for reply {replyId}." });
 
-        var enriched = await _trackEnrichment.EnrichAsync(rawTracks, cancellationToken);
-        return Ok(new EnrichedSuggestionsResponse(enriched, null));
+        // The rewind endpoint never carried a notice (message is always null), as before Phase 3B.
+        return Ok(new EnrichedSuggestionsResponse(TrackSuggestionMapper.ToSuggestions(enrichment.Tracks), null));
     }
 
     [HttpPost("active-reply")]
-    public async Task<IActionResult> SetActiveReply([FromBody] SetActiveReplyRequest request)
+    public async Task<IActionResult> SetActiveReply(
+        [FromBody] SetActiveReplyRequest request,
+        CancellationToken cancellationToken)
     {
-        var promptSetName = await _promptSets.GetActivePromptSetNameAsync();
-        var history       = await _session.GetSessionHistoryAsync(promptSetName);
-
-        if (!history.Turns.Any(t => t.Role == "model" && t.EventId == request.ReplyId))
-            return NotFound(new { error = $"Active AI reply {request.ReplyId} not found." });
-
-        await _session.SetActiveReplyIdAsync(request.ReplyId, promptSetName);
-        return NoContent();
+        var found = await sender.Send(new SetActiveReplyCommand(request.ReplyId), cancellationToken);
+        return found
+            ? NoContent()
+            : NotFound(new { error = $"Active AI reply {request.ReplyId} not found." });
     }
+
+    private static HistoryTurnDto ToDto(SessionHistoryTurn turn) => new(
+        turn.EventType == SessionEventType.AiReply ? "model" : "user",
+        turn.Text,
+        turn.Timestamp,
+        turn.EventId,
+        turn.HasSuggestions,
+        turn.Mood?.Name);
 }

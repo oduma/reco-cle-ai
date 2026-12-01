@@ -88,13 +88,11 @@ public sealed class SliceHooksTests
         "EnvironmentalContext",
     };
 
-    // Hooks still in their Phase 2 "registers nothing" state. SettingsAndPrompts (Phase 3A #41) and
-    // MusicalDiary (Phase 3A #42) now register their adapters; see their *ServiceCollectionExtensionsTests.cs.
+    // Hooks still in their Phase 2 "registers nothing" state. SettingsAndPrompts (Phase 3A #41),
+    // MusicalDiary (Phase 3A #42), SessionHistory (Phase 3B #50), Recommendations (Phase 3B #51) and
+    // LibraryIntegration (Phase 3B #52, #53) now register their adapters; see their *ServiceCollectionExtensionsTests.cs.
     public static TheoryData<string> PlaceholderHookNames => new()
     {
-        "Recommendations",
-        "SessionHistory",
-        "LibraryIntegration",
         "EnvironmentalContext",
     };
 
@@ -156,6 +154,55 @@ public sealed class SliceHooksTests
         result.Should().BeSameAs(services);
         services.Count.Should().Be(countBefore + 1);
         services[0].ServiceType.Should().Be(typeof(object));
+    }
+
+    [Fact]
+    public void SessionHistoryHook_ReturnsSameInstance_AndAddsItsRepositoryAndAssembler()
+    {
+        var services = new ServiceCollection();
+        services.AddSingleton<object>(new object()); // a pre-existing registration must survive untouched
+        var countBefore = services.Count;
+
+        var result = Hooks["SessionHistory"](services, EmptyConfiguration());
+
+        result.Should().BeSameAs(services);
+        services.Count.Should().Be(countBefore + 2);
+        services[0].ServiceType.Should().Be(typeof(object));
+    }
+
+    [Fact]
+    public void RecommendationsHook_ReturnsSameInstance_AndAddsItsRepositoryAndSuggestionCache()
+    {
+        var services = new ServiceCollection();
+        services.AddSingleton<object>(new object()); // a pre-existing registration must survive untouched
+        var countBefore = services.Count;
+
+        var result = Hooks["Recommendations"](services, EmptyConfiguration());
+
+        result.Should().BeSameAs(services);
+        services.Count.Should().Be(countBefore + 2);
+        services[0].ServiceType.Should().Be(typeof(object));
+    }
+
+    [Fact]
+    public void LibraryIntegrationHook_ReturnsSameInstance_AndAddsItsGatewaysCachesAndEnricher()
+    {
+        var services = new ServiceCollection();
+        services.AddSingleton<object>(new object()); // a pre-existing registration must survive untouched
+
+        var result = Hooks["LibraryIntegration"](services, EmptyConfiguration());
+
+        result.Should().BeSameAs(services);
+        services[0].ServiceType.Should().Be(typeof(object));
+        services.Should().ContainSingle(d => d.ServiceType == typeof(Reco.Application.LibraryIntegration.Abstractions.IGeminiGateway));
+        services.Should().ContainSingle(d => d.ServiceType == typeof(Reco.Application.LibraryIntegration.Abstractions.IOllamaGateway));
+        services.Should().ContainSingle(d => d.ServiceType == typeof(Reco.Application.LibraryIntegration.Abstractions.ILastFmGateway));
+        services.Should().ContainSingle(d => d.ServiceType == typeof(Reco.Application.LibraryIntegration.Abstractions.IClementineLibraryGateway));
+        services.Should().ContainSingle(d => d.ServiceType == typeof(Reco.Application.LibraryIntegration.Abstractions.IClementineLauncherGateway));
+        services.Should().ContainSingle(d => d.ServiceType == typeof(LastFmArtCache));
+        services.Should().ContainSingle(d => d.ServiceType == typeof(ClementineInventoryCache));
+        services.Should().ContainSingle(d => d.ServiceType == typeof(IProcessLauncher));
+        services.Should().ContainSingle(d => d.ServiceType == typeof(Reco.Application.Recommendations.TrackEnricher));
     }
 
     [Theory]

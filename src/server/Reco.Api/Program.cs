@@ -1,10 +1,7 @@
 using MediatR;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.DependencyInjection.Extensions;
 using Reco.Api.Hosting;
-using Reco.Api.Services;
 using Reco.Application;
-using Reco.Application.LibraryIntegration.Abstractions;
 using Reco.Application.SettingsAndPrompts.Abstractions;
 using Reco.Application.SettingsAndPrompts.Settings;
 using Reco.Domain.SettingsAndPrompts;
@@ -13,37 +10,10 @@ using Reco.Infrastructure.Persistence;
 
 var builder = WebApplication.CreateBuilder(args);
 
-// Settings bridge — registered first so all downstream services can use IAppSettingsService
-// (persistence for app_settings / prompt_sets / diary_entries lives in AddInfrastructure, EF Core only).
-builder.Services.AddSingleton<IAppSettingsService, AppSettingsService>();
-builder.Services.AddSingleton<IAiPromptService, AiPromptService>();
-
-builder.Services.AddSingleton<ISessionHistoryRepository, SessionHistoryRepository>();
-builder.Services.AddSingleton<ISessionHistoryService, SessionHistoryService>();
-builder.Services.AddSingleton<ISessionContextBuilder, SessionContextBuilder>();
-builder.Services.AddSingleton<IPromptSetService, PromptSetService>();
-
-builder.Services.AddHttpClient<GeminiGatewayService>();
-builder.Services.AddScoped<IGeminiGatewayService>(sp => sp.GetRequiredService<GeminiGatewayService>());
-
-builder.Services.AddHttpClient<OllamaGatewayService>(client =>
-{
-    // CPU inference on a local model can take several minutes — give it room
-    client.Timeout = TimeSpan.FromMinutes(5);
-});
-builder.Services.AddScoped<IOllamaGatewayService>(sp => sp.GetRequiredService<OllamaGatewayService>());
-
-builder.Services.AddHttpClient<LastFmGatewayService>();
-builder.Services.AddSingleton<IClementineService, ClementineService>();
-builder.Services.AddSingleton<IClementineLauncherService, ClementineLauncherService>();
-builder.Services.AddSingleton<ILastFmGatewayService, LastFmGatewayService>();
-builder.Services.AddSingleton<ISuggestionCacheService, SuggestionCacheService>();
-builder.Services.AddSingleton<ITrackEnrichmentService, TrackEnrichmentService>();
-builder.Services.AddScoped<IRecommendationOrchestrationService, RecommendationOrchestrationService>();
+// Every feature (settings, prompt sets, diary, recommendations, session memory, Clementine) is served
+// through MediatR handlers (AddApplication) over EF Core repositories and provider gateways (AddInfrastructure).
 builder.Services.AddApplication();
 builder.Services.AddInfrastructure(builder.Configuration);
-builder.Services.TryAddScoped<IGeminiGateway, LegacyGeminiGatewayAdapter>();
-builder.Services.TryAddScoped<IOllamaGateway, LegacyOllamaGatewayAdapter>();
 
 builder.Services.AddControllers();
 builder.Services.AddOpenApi();

@@ -1,5 +1,6 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Contract (Sub-Issue #34, Epic #6; extended by Sub-Issue #45, Epic #2 FR-5.4 / AC-1 / AC-9) -
+// Contract (Sub-Issue #34, Epic #6; extended by Sub-Issue #45, Epic #2 FR-5.4 / AC-1 / AC-9, and by
+// Sub-Issue #54, Epic #3 FR-6 / AC-12) -
 // composition root smoke test.
 //
 //   Program.cs registers AddApplication() + AddInfrastructure(configuration); the legacy raw ADO.NET
@@ -14,15 +15,16 @@
 //   * a user-edited value survives a second boot (INSERT-if-missing semantics)
 //   * an environment override is seeded only when the key is absent, never overwriting an existing value
 //   * GET /health → 200
-//   * a request scope resolves MediatR/UoW plumbing, the Application ports, the LLM gateways and the
-//     legacy IAppSettingsService / IPromptSetService bridges
+//   * a request scope resolves MediatR/UoW plumbing, every Application port (Phase 3A and 3B), the
+//     provider gateways and every Phase 3B MediatR handler
+//   * no legacy Reco.Api.Services / Reco.Api.Models type survives (Phase 3A bridges and Phase 3B
+//     orchestration, session, enrichment, Last.fm and Clementine services are all retired)
 //
 // DB isolation:
 //   builder.UseSetting("REASONIC_DB_PATH", <unique temp file>). WebApplicationFactory feeds
 //   UseSetting values into the host configuration, and every consumer of REASONIC_DB_PATH
 //   reads it lazily from the final IConfiguration (the AddDbContext options lambda runs when the
-//   context is first resolved, after Build; the remaining Phase 3B ADO.NET repositories take
-//   IConfiguration via DI and are constructed after Build). The fixture also proves the
+//   context is first resolved, after Build). The fixture also proves the
 //   isolation: the tracked src/server/Reco.Api/reasonic.db must be byte-identical afterwards
 //   and no reasonic.db may appear in the test's working/base directory.
 // ─────────────────────────────────────────────────────────────────────────────
@@ -37,11 +39,22 @@ using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
-using Reco.Api.Services;
 using Reco.Application.Common.Abstractions;
 using Reco.Application.LibraryIntegration.Abstractions;
+using Reco.Application.LibraryIntegration.Commands;
+using Reco.Application.LibraryIntegration.Models;
 using Reco.Application.MusicalDiary.Abstractions;
+using Reco.Application.Recommendations;
+using Reco.Application.Recommendations.Abstractions;
+using Reco.Application.Recommendations.Commands;
+using Reco.Application.Recommendations.Models;
+using Reco.Application.SessionHistory;
+using Reco.Application.SessionHistory.Abstractions;
+using Reco.Application.SessionHistory.Commands;
+using Reco.Application.SessionHistory.Models;
+using Reco.Application.SessionHistory.Queries;
 using Reco.Application.SettingsAndPrompts.Abstractions;
+using Reco.Domain.SessionHistory;
 using Reco.Domain.SettingsAndPrompts;
 using Reco.Infrastructure.Persistence;
 
@@ -191,8 +204,22 @@ public sealed class CompositionRootTests : IAsyncLifetime
     [InlineData(typeof(IDiaryRepository))]
     [InlineData(typeof(IGeminiGateway))]
     [InlineData(typeof(IOllamaGateway))]
-    [InlineData(typeof(IAppSettingsService))]
-    [InlineData(typeof(IPromptSetService))]
+    [InlineData(typeof(ILastFmGateway))]
+    [InlineData(typeof(IClementineLibraryGateway))]
+    [InlineData(typeof(IClementineLauncherGateway))]
+    [InlineData(typeof(ISessionHistoryRepository))]
+    [InlineData(typeof(IRecommendationHistoryRepository))]
+    [InlineData(typeof(ISuggestionCache))]
+    [InlineData(typeof(SessionContextAssembler))]
+    [InlineData(typeof(TrackEnricher))]
+    [InlineData(typeof(IRequestHandler<GetRecommendationsCommand, GetRecommendationsResult>))]
+    [InlineData(typeof(IRequestHandler<AddTracksToPlaylistCommand, ClementineLaunchResult>))]
+    [InlineData(typeof(IRequestHandler<LogTrackEventCommand, LogTrackEventResult>))]
+    [InlineData(typeof(IRequestHandler<BustSessionMemoryCommand>))]
+    [InlineData(typeof(IRequestHandler<SetActiveReplyCommand, bool>))]
+    [InlineData(typeof(IRequestHandler<GetSessionMemoryQuery, MemoryWindow>))]
+    [InlineData(typeof(IRequestHandler<GetSessionHistoryQuery, SessionHistorySnapshot>))]
+    [InlineData(typeof(IRequestHandler<GetReplySuggestionsQuery, TrackEnrichmentResult?>))]
     public async Task RequestScope_ResolvesService(Type serviceType)
     {
         await using var scope = _factory.Services.CreateAsyncScope();
@@ -203,19 +230,14 @@ public sealed class CompositionRootTests : IAsyncLifetime
     }
 
     [Fact]
-    public void LegacyRawAdoNetSettingsPromptSetAndDiaryTypes_AreGone()
+    public void LegacyServiceAndModelTypes_AreGone()
     {
-        string[] legacyNames =
-        [
-            "AppSettingsRepository", "IAppSettingsRepository", "PromptSetRepository", "IPromptSetRepository",
-            "DiaryRepository", "IDiaryRepository", "DiaryService", "IDiaryService", "DiaryDayData",
-        ];
-
-        var apiTypeNames = typeof(Program).Assembly.GetTypes()
+        var legacyTypes = typeof(Program).Assembly.GetTypes()
             .Where(t => t.Namespace is "Reco.Api.Services" or "Reco.Api.Models")
             .Select(t => t.Name);
 
-        apiTypeNames.Should().NotIntersectWith(legacyNames, "AC-1: Phase 3A tables are reached only through EF Core");
+        legacyTypes.Should().BeEmpty(
+            "AC-1/AC-11: every feature goes through MediatR handlers, EF Core repositories and Infrastructure gateways");
     }
 
     [Fact]

@@ -1,24 +1,23 @@
-using System.Net;
+using MediatR;
 using Microsoft.AspNetCore.Mvc;
 using Reco.Api.DTOs;
-using Reco.Api.Services;
+using Reco.Application.LibraryIntegration.Exceptions;
+using Reco.Application.Recommendations.Commands;
+using Reco.Application.Recommendations.Models;
 
 namespace Reco.Api.Controllers;
 
+/// <summary>
+/// Thin MediatR dispatcher for <c>POST /api/recommendations</c> (Epic #3 FR-6). Provider failures map to
+/// fixed, user-safe <c>{ error }</c> messages: no provider payload, status detail or secret reaches the client.
+/// </summary>
 [ApiController]
 [Route("api/[controller]")]
-public class RecommendationsController : ControllerBase
+public class RecommendationsController(ISender sender, ILogger<RecommendationsController> logger) : ControllerBase
 {
-    private readonly IRecommendationOrchestrationService _orchestration;
-    private readonly ILogger<RecommendationsController> _logger;
-
-    public RecommendationsController(
-        IRecommendationOrchestrationService orchestration,
-        ILogger<RecommendationsController> logger)
-    {
-        _orchestration = orchestration;
-        _logger = logger;
-    }
+    private const string RateLimitedError = "The AI service is busy right now. Please wait a moment and try again.";
+    private const string ProviderUnavailableError = "The AI service is temporarily unavailable. Please try again.";
+    private const string UnexpectedError = "An unexpected error occurred.";
 
     [HttpPost]
     public async Task<ActionResult<RecommendationResponse>> Post(
@@ -27,23 +26,42 @@ public class RecommendationsController : ControllerBase
     {
         try
         {
-            var result = await _orchestration.GetRecommendationsAsync(request.Prompt, request.Provider, request.Mood, request.LocationContext, request.WeatherContext, request.PromptSetName, cancellationToken);
-            return Ok(result);
+            var result = await sender.Send(
+                new GetRecommendationsCommand(
+                    request.Prompt,
+                    request.Provider,
+                    request.Mood,
+                    request.PromptSetName,
+                    request.LocationContext,
+                    request.WeatherContext),
+                cancellationToken);
+            return Ok(ToResponse(result));
         }
-        catch (HttpRequestException ex) when (ex.StatusCode == HttpStatusCode.TooManyRequests)
+        catch (LlmProviderException ex) when (ex.IsRateLimited)
         {
-            _logger.LogWarning("Gemini API rate limit hit on recommendations request");
-            return StatusCode(429, new { error = "The AI service is busy right now. Please wait a moment and try again." });
+            logger.LogWarning("{Provider} rate limit hit on recommendations request", ex.ProviderName);
+            return StatusCode(StatusCodes.Status429TooManyRequests, new { error = RateLimitedError });
         }
-        catch (HttpRequestException ex)
+        catch (LlmProviderException ex)
         {
-            _logger.LogError(ex, "Gemini API unavailable for recommendations request");
-            return StatusCode(502, new { error = "The AI service is temporarily unavailable. Please try again." });
+            // Only the gateway's own sanitized message is logged; the inner transport exception is not.
+            logger.LogError(
+                "{Provider} unavailable for recommendations request (status {StatusCode}): {Reason}",
+                ex.ProviderName, ex.StatusCode, ex.Message);
+            return StatusCode(StatusCodes.Status502BadGateway, new { error = ProviderUnavailableError });
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            _logger.LogError(ex, "Unexpected error processing recommendations request");
-            return StatusCode(500, new { error = "An unexpected error occurred." });
+            logger.LogError(ex, "Unexpected error processing recommendations request");
+            return StatusCode(StatusCodes.Status500InternalServerError, new { error = UnexpectedError });
         }
     }
+
+    private static RecommendationResponse ToResponse(GetRecommendationsResult result) => new(
+        result.Narrative,
+        TrackSuggestionMapper.ToSuggestions(result.Tracks),
+        result.Message,
+        result.ProviderUsed.Value,
+        result.UsedFallback,
+        result.AiReplyEventId);
 }
