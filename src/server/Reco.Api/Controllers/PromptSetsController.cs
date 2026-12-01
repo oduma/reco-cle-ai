@@ -1,82 +1,120 @@
+using MediatR;
 using Microsoft.AspNetCore.Mvc;
 using Reco.Api.DTOs;
-using Reco.Api.Models;
-using Reco.Api.Services;
+using Reco.Application.SettingsAndPrompts.Exceptions;
+using Reco.Application.SettingsAndPrompts.PromptSets;
+using Reco.Domain.Common;
+using Reco.Domain.SettingsAndPrompts;
 
 namespace Reco.Api.Controllers;
 
+/// <summary>
+/// Thin MediatR dispatcher for prompt set management (Epic #2 FR-5.2). Application exceptions map
+/// to <c>{ error }</c> payloads: not found → 404, name conflict → 409, invalid input → 400.
+/// </summary>
 [ApiController]
 [Route("api/prompt-sets")]
-public class PromptSetsController : ControllerBase
+public class PromptSetsController(ISender sender) : ControllerBase
 {
-    private readonly IPromptSetService _promptSets;
-
-    public PromptSetsController(IPromptSetService promptSets) => _promptSets = promptSets;
-
     [HttpGet]
-    public async Task<IActionResult> GetAll()
+    public async Task<IActionResult> GetAll(CancellationToken cancellationToken)
     {
-        var sets = await _promptSets.GetAllAsync();
-        return Ok(sets.Select(ToDto));
+        var sets = await sender.Send(new GetAllPromptSetsQuery(), cancellationToken);
+        return Ok(sets.Select(ToDto).ToList());
     }
 
     [HttpPost]
-    public async Task<IActionResult> Create([FromBody] CreatePromptSetRequest request)
+    public async Task<IActionResult> Create(
+        [FromBody] CreatePromptSetRequest request,
+        CancellationToken cancellationToken)
     {
-        var existing = await _promptSets.GetByNameAsync(request.Name.Trim());
-        if (existing is not null)
-            return Conflict(new { error = $"A prompt set named '{request.Name}' already exists." });
-
-        var created = await _promptSets.CreateAsync(
-            request.Name.Trim(), request.UseSession, request.RecommendationPrompt);
-        return CreatedAtAction(nameof(GetAll), ToDto(created));
+        try
+        {
+            var created = await sender.Send(
+                new CreatePromptSetCommand(request.Name, request.UseSession, request.RecommendationPrompt),
+                cancellationToken);
+            return CreatedAtAction(nameof(GetAll), ToDto(created));
+        }
+        catch (PromptSetConflictException ex)
+        {
+            return Conflict(Error(ex));
+        }
+        catch (DomainException ex)
+        {
+            return BadRequest(Error(ex));
+        }
     }
 
     [HttpPut("{id:int}")]
-    public async Task<IActionResult> Update(int id, [FromBody] UpdatePromptSetRequest request)
+    public async Task<IActionResult> Update(
+        int id,
+        [FromBody] UpdatePromptSetRequest request,
+        CancellationToken cancellationToken)
     {
-        var existing = await _promptSets.GetByIdAsync(id);
-        if (existing is null) return NotFound(new { error = $"Prompt set {id} not found." });
-
-        if (!string.Equals(existing.Name, request.Name.Trim(), StringComparison.OrdinalIgnoreCase))
+        try
         {
-            var collision = await _promptSets.GetByNameAsync(request.Name.Trim());
-            if (collision is not null)
-                return Conflict(new { error = $"A prompt set named '{request.Name}' already exists." });
+            var updated = await sender.Send(
+                new UpdatePromptSetCommand(id, request.Name, request.UseSession, request.RecommendationPrompt),
+                cancellationToken);
+            return Ok(ToDto(updated));
         }
-
-        var updated = await _promptSets.UpdateAsync(id, request.Name.Trim(), request.UseSession, request.RecommendationPrompt);
-        return Ok(ToDto(updated));
+        catch (PromptSetNotFoundException ex)
+        {
+            return NotFound(Error(ex));
+        }
+        catch (PromptSetConflictException ex)
+        {
+            return Conflict(Error(ex));
+        }
+        catch (DomainException ex)
+        {
+            return BadRequest(Error(ex));
+        }
     }
 
     [HttpDelete("{id:int}")]
-    public async Task<IActionResult> Delete(int id)
+    public async Task<IActionResult> Delete(int id, CancellationToken cancellationToken)
     {
-        var existing = await _promptSets.GetByIdAsync(id);
-        if (existing is null) return NotFound(new { error = $"Prompt set {id} not found." });
-
-        await _promptSets.DeleteAsync(id);
-        return NoContent();
+        try
+        {
+            await sender.Send(new DeletePromptSetCommand(id), cancellationToken);
+            return NoContent();
+        }
+        catch (PromptSetNotFoundException ex)
+        {
+            return NotFound(Error(ex));
+        }
     }
 
     [HttpGet("active")]
-    public async Task<IActionResult> GetActive()
+    public async Task<IActionResult> GetActive(CancellationToken cancellationToken)
     {
-        var name = await _promptSets.GetActivePromptSetNameAsync();
+        var name = await sender.Send(new GetActivePromptSetNameQuery(), cancellationToken);
         return Ok(new { name });
     }
 
     [HttpPut("active")]
-    public async Task<IActionResult> SetActive([FromBody] SetActivePromptSetRequest request)
+    public async Task<IActionResult> SetActive(
+        [FromBody] SetActivePromptSetRequest request,
+        CancellationToken cancellationToken)
     {
-        var existing = await _promptSets.GetByNameAsync(request.Name);
-        if (existing is null)
-            return NotFound(new { error = $"Prompt set '{request.Name}' not found." });
-
-        await _promptSets.SetActivePromptSetNameAsync(request.Name);
-        return NoContent();
+        try
+        {
+            await sender.Send(new SetActivePromptSetCommand(request.Name), cancellationToken);
+            return NoContent();
+        }
+        catch (PromptSetNotFoundException ex)
+        {
+            return NotFound(Error(ex));
+        }
+        catch (DomainException ex)
+        {
+            return BadRequest(Error(ex));
+        }
     }
 
-    private static PromptSetDto ToDto(PromptSet ps) =>
-        new(ps.Id, ps.Name, ps.UseSession, ps.RecommendationPrompt);
+    private static object Error(Exception ex) => new { error = ex.Message };
+
+    private static PromptSetDto ToDto(PromptSet promptSet) =>
+        new(promptSet.Id, promptSet.Name.Value, promptSet.UseSession, promptSet.Template.Text);
 }

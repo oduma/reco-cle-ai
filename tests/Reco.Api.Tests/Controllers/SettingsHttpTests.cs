@@ -1,0 +1,116 @@
+// HTTP contract tests for /api/settings (Epic #2 FR-5.1, AC-6).
+
+using System.Net;
+using System.Text.Json;
+using Microsoft.EntityFrameworkCore;
+
+namespace Reco.Api.Tests.Controllers;
+
+public sealed class SettingsHttpTests : HttpTestBase
+{
+    private async Task<Dictionary<string, string?>> GetSettingsAsync()
+    {
+        var response = await Client.GetAsync("/api/settings");
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+
+        var json = await ReadJsonAsync(response);
+        PropertyNames(json).Should().Equal("settings");
+
+        var result = new Dictionary<string, string?>();
+        foreach (var entry in json.GetProperty("settings").EnumerateArray())
+        {
+            PropertyNames(entry).Should().Equal("key", "value");
+            result[entry.GetProperty("key").GetString()!] = entry.GetProperty("value").GetString();
+        }
+
+        return result;
+    }
+
+    [Fact]
+    public async Task Get_Returns200_WithEveryStoredSetting_ApiKeysUnmasked()
+    {
+        var settings = await GetSettingsAsync();
+
+        settings.Should().Contain("GEMINI_API_KEY", ReasonicApiFactory.GeminiApiKey);
+        settings.Should().Contain("LASTFM_API_KEY", ReasonicApiFactory.LastFmApiKey);
+        settings.Should().Contain("GEMINI_MODEL", "gemini-2.5-pro");
+        settings.Should().Contain("ACTIVE_PROMPT_SET_NAME", "Default");
+
+        var storedKeys = await Factory.QueryAsync(db => db.AppSettings.Select(s => s.Key).ToListAsync());
+        settings.Keys.Should().BeEquivalentTo(storedKeys);
+    }
+
+    [Fact]
+    public async Task GetDefaults_Returns200_FlatDictionaryMatchingAppSettingDefaults()
+    {
+        var response = await Client.GetAsync("/api/settings/defaults");
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var json = await ReadJsonAsync(response);
+        json.ValueKind.Should().Be(JsonValueKind.Object);
+        var defaults = json.EnumerateObject().ToDictionary(p => p.Name, p => p.Value.GetString());
+
+        var stored = await Factory.QueryAsync(db =>
+            db.AppSettingDefaults.ToDictionaryAsync(d => d.Key, d => (string?)d.Value));
+        defaults.Should().BeEquivalentTo(stored);
+        defaults.Should().Contain("GEMINI_MODEL", "gemini-2.5-pro");
+        defaults.Should().Contain("RECOMMENDATION_MAX_TRACKS", "20");
+        defaults.Should().NotContainKey("GEMINI_API_KEY");
+    }
+
+    [Fact]
+    public async Task Put_UpsertsValuesVerbatim_DeletesBlankValues_Returns204()
+    {
+        const string avoided = "Artist One\nArtist Two  \n";
+        var response = await PutJsonAsync("/api/settings", new
+        {
+            settings = new Dictionary<string, string?>
+            {
+                ["AVOIDED_ARTISTS"] = avoided,           // insert, multi-line, kept verbatim
+                ["GEMINI_MODEL"] = "gemini-test-model",  // update an existing row
+                ["OLLAMA_SHOUT_MODEL"] = "   ",          // whitespace → delete
+                ["OLLAMA_WHISPER_MODEL"] = "",           // empty → delete
+                ["LASTFM_BASE_URL"] = null,              // null → delete
+                ["NOT_STORED_YET"] = null,               // delete of a missing key is a no-op
+            },
+        });
+
+        response.StatusCode.Should().Be(HttpStatusCode.NoContent);
+        (await response.Content.ReadAsStringAsync()).Should().BeEmpty();
+
+        var settings = await GetSettingsAsync();
+        settings.Should().Contain("AVOIDED_ARTISTS", avoided);
+        settings.Should().Contain("GEMINI_MODEL", "gemini-test-model");
+        settings.Should().NotContainKeys("OLLAMA_SHOUT_MODEL", "OLLAMA_WHISPER_MODEL", "LASTFM_BASE_URL", "NOT_STORED_YET");
+        settings.Should().Contain("GEMINI_API_KEY", ReasonicApiFactory.GeminiApiKey);
+    }
+
+    [Fact]
+    public async Task Put_EmptyDictionary_IsANoOp_Returns204()
+    {
+        var before = await GetSettingsAsync();
+
+        var response = await PutJsonAsync("/api/settings", new { settings = new Dictionary<string, string?>() });
+
+        response.StatusCode.Should().Be(HttpStatusCode.NoContent);
+        (await GetSettingsAsync()).Should().BeEquivalentTo(before);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("   ")]
+    public async Task Put_BlankKey_Returns400WithError_AndLeavesStoreUntouched(string blankKey)
+    {
+        var response = await PutJsonAsync("/api/settings", new
+        {
+            settings = new Dictionary<string, string?>
+            {
+                ["GEMINI_MODEL"] = "must-not-be-written",
+                [blankKey] = "value",
+            },
+        });
+
+        await ShouldBeErrorAsync(response, HttpStatusCode.BadRequest);
+        (await GetSettingsAsync()).Should().Contain("GEMINI_MODEL", "gemini-2.5-pro");
+    }
+}
