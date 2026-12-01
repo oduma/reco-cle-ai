@@ -44,6 +44,12 @@ public sealed class CompositionRootFactory : WebApplicationFactory<Program>
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
         builder.UseSetting("REASONIC_DB_PATH", DbPath);
+
+        // Never let a developer's real provider keys or Clementine path leak into this host
+        // (Program.cs logs a key prefix at startup and seeds these values into the DB).
+        builder.UseSetting("GEMINI_API_KEY", string.Empty);
+        builder.UseSetting("LASTFM_API_KEY", string.Empty);
+        builder.UseSetting("CLEMENTINE_DB_PATH", string.Empty);
     }
 
     public override async ValueTask DisposeAsync()
