@@ -12,4 +12,9 @@
     <PackageReference Include="Microsoft.EntityFrameworkCore.Design" Version="10.0.15" PrivateAssets="all" />
   </ItemGroup>
 
+  <ItemGroup>
+    <ProjectReference Include="..\Reco.Application\Reco.Application.csproj" />
+    <ProjectReference Include="..\Reco.Infrastructure\Reco.Infrastructure.csproj" />
+  </ItemGroup>
+
 </Project>

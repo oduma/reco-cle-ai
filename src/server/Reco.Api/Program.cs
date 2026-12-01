@@ -1,6 +1,6 @@
 using Microsoft.EntityFrameworkCore;
-using Reco.Api.Data;
 using Reco.Api.Services;
+using Reco.Infrastructure.Persistence;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -37,7 +37,7 @@ builder.Services.AddScoped<IDiaryService, DiaryService>();
 builder.Services.AddDbContext<AppDbContext>(options =>
 {
     var dbPath = builder.Configuration["REASONIC_DB_PATH"] ?? "reasonic.db";
-    options.UseSqlite($"Data Source={dbPath}");
+    options.UseSqlite($"Data Source={dbPath}", b => b.MigrationsAssembly(typeof(AppDbContext).Assembly.FullName));
 });
 
 builder.Services.AddControllers();

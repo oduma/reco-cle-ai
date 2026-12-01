@@ -12,7 +12,7 @@
           <Format>cobertura</Format>
           <Include>[Reco.Domain]*,[Reco.Application]*,[Reco.Infrastructure]*,[Reco.Api]*</Include>
           <ExcludeByFile>**/Persistence/Migrations/*.cs</ExcludeByFile>
-          <ExcludeByAttribute>GeneratedCodeAttribute,CompilerGeneratedAttribute</ExcludeByAttribute>
+          <ExcludeByAttribute>GeneratedCodeAttribute</ExcludeByAttribute>
         </Configuration>
       </DataCollector>
     </DataCollectors>
