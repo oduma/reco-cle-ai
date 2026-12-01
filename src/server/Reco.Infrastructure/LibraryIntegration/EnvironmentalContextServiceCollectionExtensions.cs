@@ -15,6 +15,9 @@ internal static class EnvironmentalContextServiceCollectionExtensions
     /// <summary>User-Agent sent to the geolocation and weather providers.</summary>
     internal const string UserAgent = "Reasonic/1.0";
 
+    /// <summary>Maximum buffered response size; geolocation and weather payloads are a few hundred bytes.</summary>
+    internal const long MaxResponseBytes = 64 * 1024;
+
     /// <summary>
     /// Registers <see cref="EnvironmentalContextGateway"/> as a typed HttpClient (transient) for
     /// <see cref="IEnvironmentalContextGateway"/>, with a <see cref="Timeout"/> request timeout and a
@@ -26,6 +29,7 @@ internal static class EnvironmentalContextServiceCollectionExtensions
         services.AddHttpClient<IEnvironmentalContextGateway, EnvironmentalContextGateway>(client =>
         {
             client.Timeout = Timeout;
+            client.MaxResponseContentBufferSize = MaxResponseBytes;
             client.DefaultRequestHeaders.UserAgent.ParseAdd(UserAgent);
         });
         return services;

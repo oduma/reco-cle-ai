@@ -3,7 +3,6 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using Microsoft.Extensions.Logging;
 using Reco.Application.LibraryIntegration.Abstractions;
-using Reco.Domain.Common;
 using Reco.Domain.LibraryIntegration;
 
 namespace Reco.Infrastructure.LibraryIntegration;
@@ -64,21 +63,10 @@ internal sealed class EnvironmentalContextGateway(
 
             return result;
         }
-        catch (HttpRequestException ex)
+        catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {
-            return LogFailure<T>(operation, ex);
-        }
-        catch (JsonException ex)
-        {
-            return LogFailure<T>(operation, ex);
-        }
-        catch (DomainException ex)
-        {
-            return LogFailure<T>(operation, ex);
-        }
-        catch (OperationCanceledException ex) when (!cancellationToken.IsCancellationRequested)
-        {
-            // HttpClient timeout; caller cancellation is not caught and propagates.
+            // Every failure degrades to null — transport errors, HttpClient timeouts, malformed JSON,
+            // invalid charsets, DomainException — except caller cancellation, which propagates.
             return LogFailure<T>(operation, ex);
         }
     }

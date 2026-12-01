@@ -4,7 +4,7 @@
 //   AddEnvironmentalContextInfrastructure registers the typed HttpClient
 //     IEnvironmentalContextGateway → EnvironmentalContextGateway (transient)
 //   whose named client (nameof(IEnvironmentalContextGateway), the typed-client name) has a 5 s timeout and
-//   sends "User-Agent: Reasonic/1.0". It resolves from a standalone container under
+//   sends "User-Agent: Reasonic/1.0", buffering at most 64 KB of response content. It resolves from a standalone container under
 //   ValidateOnBuild + ValidateScopes and returns the same IServiceCollection instance.
 // ─────────────────────────────────────────────────────────────────────────────
 
@@ -66,6 +66,8 @@ public sealed class EnvironmentalContextServiceCollectionExtensionsTests
         EnvironmentalContextServiceCollectionExtensions.Timeout.Should().Be(TimeSpan.FromSeconds(5));
         client.DefaultRequestHeaders.UserAgent.ToString().Should().Be("Reasonic/1.0");
         EnvironmentalContextServiceCollectionExtensions.UserAgent.Should().Be("Reasonic/1.0");
+        client.MaxResponseContentBufferSize.Should().Be(64 * 1024);
+        EnvironmentalContextServiceCollectionExtensions.MaxResponseBytes.Should().Be(64 * 1024);
     }
 
     [Fact]
@@ -83,5 +85,6 @@ public sealed class EnvironmentalContextServiceCollectionExtensionsTests
 
         client.Timeout.Should().Be(TimeSpan.FromSeconds(5));
         client.DefaultRequestHeaders.UserAgent.ToString().Should().Be("Reasonic/1.0");
+        client.MaxResponseContentBufferSize.Should().Be(64 * 1024);
     }
 }

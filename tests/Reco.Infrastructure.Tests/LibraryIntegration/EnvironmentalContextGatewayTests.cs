@@ -6,12 +6,14 @@
 //   * GetCurrentWeatherAsync: ArgumentNullException on null; invariant-culture Open-Meteo URL;
 //     current_weather.{temperature, windspeed, weathercode} → WeatherSnapshot.Create
 //   * every failure (non-2xx, HttpRequestException, internal timeout, JsonException, unusable
-//     payload, DomainException) → null + warning; caller cancellation propagates
+//     payload, DomainException, any other exception such as an invalid charset) → null + warning;
+//     caller cancellation propagates
 //   * logs carry only the operation and status code / exception type — never bodies or coordinates
 // ─────────────────────────────────────────────────────────────────────────────
 
 using System.Globalization;
 using System.Net;
+using System.Net.Http.Headers;
 using Microsoft.Extensions.Logging;
 using Reco.Domain.LibraryIntegration;
 using Reco.Infrastructure.LibraryIntegration;
@@ -26,6 +28,15 @@ public sealed class EnvironmentalContextGatewayTests
     private static readonly GeoLocation Paris = GeoLocation.Create("Paris", "France", 48.8566, 2.3522);
 
     private EnvironmentalContextGateway CreateSut() => new(new HttpClient(_handler), _logger);
+
+    /// <summary>A 200 whose Content-Type names an unknown charset: ReadFromJsonAsync throws InvalidOperationException.</summary>
+    private void RespondWithInvalidCharset(string body) =>
+        _handler.Enqueue((_, _) =>
+        {
+            var content = new StringContent(body);
+            content.Headers.ContentType = new MediaTypeHeaderValue("application/json") { CharSet = "not-a-charset" };
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = content });
+        });
 
     private void ShouldHaveLoggedSingleWarning(string operation, string detail)
     {
@@ -213,6 +224,30 @@ public sealed class EnvironmentalContextGatewayTests
     }
 
     [Fact]
+    public async Task Location_InvalidCharset_ReturnsNull_AndLogsExceptionTypeOnly()
+    {
+        RespondWithInvalidCharset("""{ "latitude": 48.85, "longitude": 2.35 }""");
+
+        var location = await CreateSut().GetLocationAsync();
+
+        location.Should().BeNull();
+        ShouldHaveLoggedSingleWarning("Geo", "InvalidOperationException");
+        LogsShouldNotLeak("not-a-charset", "48.85");
+    }
+
+    [Fact]
+    public async Task Location_UnexpectedException_ReturnsNull_WithoutLoggingExceptionMessage()
+    {
+        _handler.Throw(new InvalidOperationException("boom at 48.8566,2.3522"));
+
+        var location = await CreateSut().GetLocationAsync();
+
+        location.Should().BeNull();
+        ShouldHaveLoggedSingleWarning("Geo", "InvalidOperationException");
+        LogsShouldNotLeak("boom", "48.8566");
+    }
+
+    [Fact]
     public async Task Location_RealHttpClientTimeout_ReturnsNull()
     {
         _handler.Hang();
@@ -362,6 +397,30 @@ public sealed class EnvironmentalContextGatewayTests
 
         weather.Should().BeNull();
         ShouldHaveLoggedSingleWarning("Weather", "unusable");
+    }
+
+    [Fact]
+    public async Task Weather_InvalidCharset_ReturnsNull_AndLogsExceptionTypeOnly()
+    {
+        RespondWithInvalidCharset("""{ "current_weather": { "temperature": 1, "windspeed": 2, "weathercode": 3 } }""");
+
+        var weather = await CreateSut().GetCurrentWeatherAsync(Paris);
+
+        weather.Should().BeNull();
+        ShouldHaveLoggedSingleWarning("Weather", "InvalidOperationException");
+        LogsShouldNotLeak("not-a-charset");
+    }
+
+    [Fact]
+    public async Task Weather_UnexpectedException_ReturnsNull_WithoutLoggingExceptionMessage()
+    {
+        _handler.Throw(new InvalidOperationException("boom"));
+
+        var weather = await CreateSut().GetCurrentWeatherAsync(Paris);
+
+        weather.Should().BeNull();
+        ShouldHaveLoggedSingleWarning("Weather", "InvalidOperationException");
+        LogsShouldNotLeak("boom");
     }
 
     [Fact]
