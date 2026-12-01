@@ -3,6 +3,7 @@ using Reco.Application.Common.Abstractions;
 using Reco.Application.SettingsAndPrompts.Abstractions;
 using Reco.Application.SettingsAndPrompts.Exceptions;
 using Reco.Domain.SettingsAndPrompts;
+using Reco.Infrastructure.Common;
 using Reco.Infrastructure.Persistence;
 using Reco.Infrastructure.Persistence.Entities;
 
