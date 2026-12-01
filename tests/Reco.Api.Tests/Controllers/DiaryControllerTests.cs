@@ -75,4 +75,17 @@ public class DiaryControllerTests
             .Should().Be(JsonSerializer.Serialize(new { error = "No conversation data found for 2026-11-29." }));
         LoggedWarnings().Should().Be(1);
     }
+
+    [Fact]
+    public async Task GetOrGenerateEntry_ProviderInvalidOperation_Returns422WithError_AndLogsWarning()
+    {
+        _sender.Send(Arg.Any<GetOrGenerateDiaryEntryCommand>(), _ct)
+            .ThrowsAsync(new InvalidOperationException("Gemini returned an empty diary entry."));
+
+        var result = await _sut.GetOrGenerateEntry(new DiaryEntryRequest("2026-11-29"), _ct);
+
+        JsonSerializer.Serialize(result.Result.Should().BeOfType<UnprocessableEntityObjectResult>().Subject.Value)
+            .Should().Be(JsonSerializer.Serialize(new { error = "Gemini returned an empty diary entry." }));
+        LoggedWarnings().Should().Be(1);
+    }
 }

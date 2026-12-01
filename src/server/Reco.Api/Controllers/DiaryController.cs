@@ -41,5 +41,12 @@ public class DiaryController(ISender sender, ILogger<DiaryController> logger) : 
             logger.LogWarning("[Diary] No data: {Message}", ex.Message);
             return UnprocessableEntity(new { error = ex.Message });
         }
+        catch (InvalidOperationException ex)
+        {
+            // Legacy provider adapters signal an empty/unusable diary reply this way; keep the
+            // pre-Phase-3A contract (422 with the provider's message) instead of a bare 500.
+            logger.LogWarning("[Diary] Generation failed: {Message}", ex.Message);
+            return UnprocessableEntity(new { error = ex.Message });
+        }
     }
 }
