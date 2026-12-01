@@ -89,4 +89,48 @@ public class DiaryEntryTests
 
         entry.DomainEvents.Should().BeEmpty();
     }
+
+    [Fact]
+    public void Restore_SetsFieldsTrimsContentAndRaisesNoEvents()
+    {
+        var entry = DiaryEntry.Restore(Yesterday, "  Today I chased the rain.  ", CreatedAt);
+
+        entry.Id.Should().Be(Yesterday);
+        entry.Date.Should().Be(Yesterday);
+        entry.Content.Should().Be("Today I chased the rain.");
+        entry.CreatedAt.Should().Be(CreatedAt);
+        entry.DomainEvents.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void Restore_NullDate_ThrowsArgumentNullException()
+    {
+        Action act = () => DiaryEntry.Restore(null!, "content", CreatedAt);
+
+        act.Should().Throw<ArgumentNullException>();
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("   ")]
+    public void Restore_BlankContent_ThrowsDomainException(string? content)
+    {
+        Action act = () => DiaryEntry.Restore(Yesterday, content, CreatedAt);
+
+        act.Should().Throw<DomainException>();
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    public void Restore_TodayOrFuture_IsAcceptedWithoutClockCheck(int offsetDays)
+    {
+        var date = DiaryDate.From(Today.AddDays(offsetDays));
+
+        var entry = DiaryEntry.Restore(date, "content", CreatedAt);
+
+        entry.Date.Should().Be(date);
+        entry.DomainEvents.Should().BeEmpty();
+    }
 }

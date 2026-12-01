@@ -35,13 +35,24 @@ public sealed class DiaryEntry : AggregateRoot<DiaryDate>
         ArgumentNullException.ThrowIfNull(date);
         date.EnsureIsPastDate(utcToday);
 
-        if (string.IsNullOrWhiteSpace(content))
-        {
-            throw new DomainException("Diary entry content is required.");
-        }
-
-        var entry = new DiaryEntry(date, content.Trim(), createdAt);
+        var entry = new DiaryEntry(date, NormalizeContent(content), createdAt);
         entry.RaiseDomainEvent(new DiaryEntryGeneratedEvent(date, wasForcedRegeneration, createdAt));
         return entry;
     }
+
+    /// <summary>
+    /// Rehydrates a previously persisted diary entry. Applies no clock invariant and raises no domain events.
+    /// </summary>
+    /// <exception cref="ArgumentNullException"><paramref name="date"/> is <see langword="null"/>.</exception>
+    /// <exception cref="DomainException">The content is blank.</exception>
+    public static DiaryEntry Restore(DiaryDate date, string? content, DateTimeOffset createdAt)
+    {
+        ArgumentNullException.ThrowIfNull(date);
+        return new DiaryEntry(date, NormalizeContent(content), createdAt);
+    }
+
+    private static string NormalizeContent(string? content) =>
+        string.IsNullOrWhiteSpace(content)
+            ? throw new DomainException("Diary entry content is required.")
+            : content.Trim();
 }
