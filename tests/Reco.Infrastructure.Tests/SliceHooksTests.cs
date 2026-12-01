@@ -89,11 +89,10 @@ public sealed class SliceHooksTests
     };
 
     // Hooks still in their Phase 2 "registers nothing" state. SettingsAndPrompts (Phase 3A #41),
-    // MusicalDiary (Phase 3A #42), SessionHistory (Phase 3B #50) and Recommendations (Phase 3B #51)
-    // now register their adapters; see their *ServiceCollectionExtensionsTests.cs.
+    // MusicalDiary (Phase 3A #42), SessionHistory (Phase 3B #50), Recommendations (Phase 3B #51) and
+    // LibraryIntegration (Phase 3B #52) now register their adapters; see their *ServiceCollectionExtensionsTests.cs.
     public static TheoryData<string> PlaceholderHookNames => new()
     {
-        "LibraryIntegration",
         "EnvironmentalContext",
     };
 
@@ -183,6 +182,20 @@ public sealed class SliceHooksTests
         result.Should().BeSameAs(services);
         services.Count.Should().Be(countBefore + 2);
         services[0].ServiceType.Should().Be(typeof(object));
+    }
+
+    [Fact]
+    public void LibraryIntegrationHook_ReturnsSameInstance_AndAddsTheGeminiAndOllamaTypedClients()
+    {
+        var services = new ServiceCollection();
+        services.AddSingleton<object>(new object()); // a pre-existing registration must survive untouched
+
+        var result = Hooks["LibraryIntegration"](services, EmptyConfiguration());
+
+        result.Should().BeSameAs(services);
+        services[0].ServiceType.Should().Be(typeof(object));
+        services.Should().ContainSingle(d => d.ServiceType == typeof(Reco.Application.LibraryIntegration.Abstractions.IGeminiGateway));
+        services.Should().ContainSingle(d => d.ServiceType == typeof(Reco.Application.LibraryIntegration.Abstractions.IOllamaGateway));
     }
 
     [Theory]
