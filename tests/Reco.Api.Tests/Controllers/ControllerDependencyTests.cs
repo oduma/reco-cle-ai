@@ -14,6 +14,7 @@ public class ControllerDependencyTests
         { typeof(RecommendationsController), [typeof(ISender), typeof(ILogger<RecommendationsController>)] },
         { typeof(SessionController), [typeof(ISender), typeof(ILogger<SessionController>)] },
         { typeof(ClementineController), [typeof(ISender)] },
+        { typeof(EnvironmentController), [typeof(ISender)] },
     };
 
     [Theory]
