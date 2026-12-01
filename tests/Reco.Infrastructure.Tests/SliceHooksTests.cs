@@ -90,7 +90,7 @@ public sealed class SliceHooksTests
 
     // Hooks still in their Phase 2 "registers nothing" state. SettingsAndPrompts (Phase 3A #41),
     // MusicalDiary (Phase 3A #42), SessionHistory (Phase 3B #50), Recommendations (Phase 3B #51) and
-    // LibraryIntegration (Phase 3B #52) now register their adapters; see their *ServiceCollectionExtensionsTests.cs.
+    // LibraryIntegration (Phase 3B #52, #53) now register their adapters; see their *ServiceCollectionExtensionsTests.cs.
     public static TheoryData<string> PlaceholderHookNames => new()
     {
         "EnvironmentalContext",
@@ -185,7 +185,7 @@ public sealed class SliceHooksTests
     }
 
     [Fact]
-    public void LibraryIntegrationHook_ReturnsSameInstance_AndAddsTheGeminiAndOllamaTypedClients()
+    public void LibraryIntegrationHook_ReturnsSameInstance_AndAddsItsGatewaysCachesAndEnricher()
     {
         var services = new ServiceCollection();
         services.AddSingleton<object>(new object()); // a pre-existing registration must survive untouched
@@ -196,6 +196,13 @@ public sealed class SliceHooksTests
         services[0].ServiceType.Should().Be(typeof(object));
         services.Should().ContainSingle(d => d.ServiceType == typeof(Reco.Application.LibraryIntegration.Abstractions.IGeminiGateway));
         services.Should().ContainSingle(d => d.ServiceType == typeof(Reco.Application.LibraryIntegration.Abstractions.IOllamaGateway));
+        services.Should().ContainSingle(d => d.ServiceType == typeof(Reco.Application.LibraryIntegration.Abstractions.ILastFmGateway));
+        services.Should().ContainSingle(d => d.ServiceType == typeof(Reco.Application.LibraryIntegration.Abstractions.IClementineLibraryGateway));
+        services.Should().ContainSingle(d => d.ServiceType == typeof(Reco.Application.LibraryIntegration.Abstractions.IClementineLauncherGateway));
+        services.Should().ContainSingle(d => d.ServiceType == typeof(LastFmArtCache));
+        services.Should().ContainSingle(d => d.ServiceType == typeof(ClementineInventoryCache));
+        services.Should().ContainSingle(d => d.ServiceType == typeof(IProcessLauncher));
+        services.Should().ContainSingle(d => d.ServiceType == typeof(Reco.Application.Recommendations.TrackEnricher));
     }
 
     [Theory]

@@ -1,5 +1,10 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Contract (Sub-Issue #52, Epic #3 FR-4.2):
+// Contract (Sub-Issues #52 and #53, Epic #3 FR-4 / FR-5):
+//
+//   #53: Singletons LastFmArtCache, ClementineInventoryCache, IProcessLauncher → SystemProcessLauncher;
+//   typed HttpClient ILastFmGateway → LastFmGateway; Scoped IClementineLibraryGateway,
+//   IClementineLauncherGateway and (TryAdd) TrackEnricher. No Singleton captures a Scoped service, and
+//   every Phase 3B port resolves inside a scope under ValidateScopes + ValidateOnBuild.
 //
 //   AddLibraryIntegrationInfrastructure registers the typed HttpClients
 //     IGeminiGateway → GeminiGateway (default HttpClient timeout)
@@ -17,6 +22,10 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Http;
 using Microsoft.Extensions.Logging;
 using Reco.Application.LibraryIntegration.Abstractions;
+using Reco.Application.Recommendations;
+using Reco.Application.Recommendations.Abstractions;
+using Reco.Application.SessionHistory;
+using Reco.Application.SessionHistory.Abstractions;
 using Reco.Application.SettingsAndPrompts.Abstractions;
 using Reco.Domain.SettingsAndPrompts;
 using Reco.Infrastructure.LibraryIntegration;
@@ -72,6 +81,81 @@ public sealed class LibraryIntegrationServiceCollectionExtensionsTests
     }
 
     [Fact]
+    public void Hook_RegistersTheLastFmAndClementineAdapters_WithTheirLifetimes()
+    {
+        var services = new ServiceCollection();
+
+        services.AddLibraryIntegrationInfrastructure(Configuration());
+
+        void ShouldRegister(Type service, ServiceLifetime lifetime, Type? implementation = null)
+        {
+            var descriptor = services.Should().ContainSingle(d => d.ServiceType == service).Which;
+            descriptor.Lifetime.Should().Be(lifetime, service.Name);
+            if (implementation is not null)
+            {
+                descriptor.ImplementationType.Should().Be(implementation);
+            }
+        }
+
+        ShouldRegister(typeof(LastFmArtCache), ServiceLifetime.Singleton, typeof(LastFmArtCache));
+        ShouldRegister(typeof(ClementineInventoryCache), ServiceLifetime.Singleton, typeof(ClementineInventoryCache));
+        ShouldRegister(typeof(IProcessLauncher), ServiceLifetime.Singleton, typeof(SystemProcessLauncher));
+        ShouldRegister(typeof(ILastFmGateway), ServiceLifetime.Transient);
+        ShouldRegister(typeof(IClementineLibraryGateway), ServiceLifetime.Scoped, typeof(ClementineLibraryGateway));
+        ShouldRegister(typeof(IClementineLauncherGateway), ServiceLifetime.Scoped, typeof(ClementineLauncherGateway));
+        ShouldRegister(typeof(TrackEnricher), ServiceLifetime.Scoped, typeof(TrackEnricher));
+    }
+
+    [Fact]
+    public void PreRegisteredTrackEnricher_IsNotDuplicated()
+    {
+        var services = new ServiceCollection();
+        services.AddTransient<TrackEnricher>();
+
+        services.AddLibraryIntegrationInfrastructure(Configuration());
+
+        services.Should().ContainSingle(d => d.ServiceType == typeof(TrackEnricher))
+            .Which.Lifetime.Should().Be(ServiceLifetime.Transient);
+    }
+
+    [Fact]
+    public void AddInfrastructure_ResolvesEveryPhase3BPortInAScope_UnderStrictValidation()
+    {
+        using var provider = BuildProvider(new ServiceCollection().AddInfrastructure(Configuration()));
+        using var scopeA = provider.CreateScope();
+        using var scopeB = provider.CreateScope();
+        var sp = scopeA.ServiceProvider;
+
+        sp.GetRequiredService<ILastFmGateway>().Should().BeOfType<LastFmGateway>();
+        sp.GetRequiredService<IClementineLibraryGateway>().Should().BeOfType<ClementineLibraryGateway>();
+        sp.GetRequiredService<IClementineLauncherGateway>().Should().BeOfType<ClementineLauncherGateway>();
+        sp.GetRequiredService<IRecommendationHistoryRepository>().Should().NotBeNull();
+        sp.GetRequiredService<ISuggestionCache>().Should().NotBeNull();
+        sp.GetRequiredService<ISessionHistoryRepository>().Should().NotBeNull();
+        sp.GetRequiredService<TrackEnricher>().Should().NotBeNull();
+        sp.GetRequiredService<SessionContextAssembler>().Should().NotBeNull();
+
+        sp.GetRequiredService<IClementineLibraryGateway>().Should().BeSameAs(sp.GetRequiredService<IClementineLibraryGateway>());
+        sp.GetRequiredService<IClementineLibraryGateway>()
+            .Should().NotBeSameAs(scopeB.ServiceProvider.GetRequiredService<IClementineLibraryGateway>());
+        sp.GetRequiredService<LastFmArtCache>().Should().BeSameAs(scopeB.ServiceProvider.GetRequiredService<LastFmArtCache>());
+        sp.GetRequiredService<ClementineInventoryCache>()
+            .Should().BeSameAs(scopeB.ServiceProvider.GetRequiredService<ClementineInventoryCache>());
+        sp.GetRequiredService<IProcessLauncher>().Should().BeOfType<SystemProcessLauncher>()
+            .And.BeSameAs(scopeB.ServiceProvider.GetRequiredService<IProcessLauncher>());
+    }
+
+    [Fact]
+    public void ScopedPorts_CannotBeResolvedFromTheRootProvider()
+    {
+        using var provider = BuildProvider(new ServiceCollection().AddInfrastructure(Configuration()));
+
+        var act = () => provider.GetRequiredService<IClementineLibraryGateway>();
+
+        act.Should().Throw<InvalidOperationException>().WithMessage("*scoped*");
+    }
+
+    [Fact]
     public void PreRegisteredSettingsReader_IsNotOverridden()
     {
         var reader = new FakeSettingsReader();
@@ -108,6 +192,32 @@ public sealed class LibraryIntegrationServiceCollectionExtensionsTests
 
         text.Should().Be("diary");
         handler.Requests.Single().Uri.Query.Should().Be($"?key={secret}");
+        capture.Lines.Should().Contain(l => l.Contains("System.Net.Http.HttpClient"), "the factory's own logging ran");
+        string.Join('\n', capture.Lines).Should().NotContain(secret);
+    }
+
+    [Fact]
+    public async Task RealHttpClientFactoryPipeline_NeverLogsTheLastFmKey()
+    {
+        const string secret = "lastfm-factory-pipeline-secret-42";
+        var capture = new CapturingLoggerProvider();
+        var handler = new FakeHttpMessageHandler().Respond(
+            HttpStatusCode.OK, """{ "track": { "album": { "image": [ { "size": "large", "#text": "https://img/l.jpg" } ] } } }""");
+
+        var services = new ServiceCollection().AddInfrastructure(Configuration());
+        services.AddLogging(b => b.AddProvider(capture).SetMinimumLevel(LogLevel.Trace));
+        services.AddScoped<IAppSettingsReader>(_ => new FakeSettingsReader()
+            .Set(AppSettingKeys.LastFmApiKey, secret)
+            .Set(AppSettingKeys.LastFmBaseUrl, "https://lastfm.example.test/2.0/"));
+        services.ConfigureHttpClientDefaults(b => b.ConfigurePrimaryHttpMessageHandler(() => handler));
+
+        using var provider = BuildProvider(services);
+        using var scope = provider.CreateScope();
+        var art = await scope.ServiceProvider.GetRequiredService<ILastFmGateway>()
+            .GetAlbumArtUrlAsync(Reco.Domain.Recommendations.TrackIdentity.Create("T", "A"));
+
+        art.Should().Be("https://img/l.jpg");
+        handler.Requests.Single().Uri.Query.Should().Contain($"api_key={secret}");
         capture.Lines.Should().Contain(l => l.Contains("System.Net.Http.HttpClient"), "the factory's own logging ran");
         string.Join('\n', capture.Lines).Should().NotContain(secret);
     }

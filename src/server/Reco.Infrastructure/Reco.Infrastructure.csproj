@@ -23,6 +23,8 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="Reco.Infrastructure.Tests" />
+    <!-- Lets NSubstitute (Castle DynamicProxy) substitute internal seams such as IProcessLauncher. -->
+    <InternalsVisibleTo Include="DynamicProxyGenAssembly2" />
   </ItemGroup>
 
 </Project>
