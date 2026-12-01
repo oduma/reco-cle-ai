@@ -6,7 +6,9 @@
 //   * GEMINI_API_KEY / LASTFM_API_KEY are fixed fake values (never a developer's real keys);
 //     Program.cs seeds them into app_settings at startup, which lets the tests prove that
 //     GET /api/settings returns them unmasked (Localhost Policy A1/A2)
-//   * IGeminiGateway / IOllamaGateway are replaced with NSubstitute fakes, so no provider is called
+//   * IGeminiGateway / IOllamaGateway / ILastFmGateway and the Clementine library + launcher gateways
+//     are replaced with NSubstitute fakes, so no provider is called and no process is ever launched
+//     (defaults: empty local library, no album art, successful launch)
 // ─────────────────────────────────────────────────────────────────────────────
 
 using Microsoft.AspNetCore.Hosting;
@@ -16,6 +18,8 @@ using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Reco.Application.LibraryIntegration.Abstractions;
+using Reco.Application.LibraryIntegration.Models;
+using Reco.Domain.LibraryIntegration;
 using Reco.Infrastructure.Persistence;
 
 namespace Reco.Api.Tests.Controllers;
@@ -32,6 +36,19 @@ public sealed class ReasonicApiFactory : WebApplicationFactory<Program>
 
     public IOllamaGateway Ollama { get; } = Substitute.For<IOllamaGateway>();
 
+    public ILastFmGateway LastFm { get; } = Substitute.For<ILastFmGateway>();
+
+    public IClementineLibraryGateway ClementineLibrary { get; } = Substitute.For<IClementineLibraryGateway>();
+
+    public IClementineLauncherGateway ClementineLauncher { get; } = Substitute.For<IClementineLauncherGateway>();
+
+    public ReasonicApiFactory()
+    {
+        LastFm.GetAlbumArtUrlAsync(default!, default).ReturnsForAnyArgs((string?)null);
+        ClementineLibrary.LoadInventoryAsync(default).ReturnsForAnyArgs(Array.Empty<LocalTrackRecord>());
+        ClementineLauncher.AddToPlaylistAsync(default!, default).ReturnsForAnyArgs(ClementineLaunchResult.Success);
+    }
+
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
         builder.UseSetting("REASONIC_DB_PATH", DbPath);
@@ -45,6 +62,12 @@ public sealed class ReasonicApiFactory : WebApplicationFactory<Program>
             services.RemoveAll<IOllamaGateway>();
             services.AddScoped(_ => Gemini);
             services.AddScoped(_ => Ollama);
+            services.RemoveAll<ILastFmGateway>();
+            services.RemoveAll<IClementineLibraryGateway>();
+            services.RemoveAll<IClementineLauncherGateway>();
+            services.AddScoped(_ => LastFm);
+            services.AddScoped(_ => ClementineLibrary);
+            services.AddScoped(_ => ClementineLauncher);
         });
     }
 
