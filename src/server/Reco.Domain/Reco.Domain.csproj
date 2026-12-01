@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Zero-Dependency Rule (docs/constitution/DDD-architecture.md):
+    this project must never contain a PackageReference or a ProjectReference.
+    Enforced by tests/Reco.Domain.Tests/Architecture/DomainDependencyTests.cs.
+  -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Reco.Domain.Tests" />
+  </ItemGroup>
+
+</Project>

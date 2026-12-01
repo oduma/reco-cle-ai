@@ -29,6 +29,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\server\Reco.Api\Reco.Api.csproj" />
+    <ProjectReference Include="..\..\src\server\Reco.Domain\Reco.Domain.csproj" />
   </ItemGroup>
 
 </Project>

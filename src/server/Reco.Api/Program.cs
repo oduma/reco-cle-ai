@@ -1,6 +1,8 @@
 using Microsoft.EntityFrameworkCore;
-using Reco.Api.Data;
 using Reco.Api.Services;
+using Reco.Application;
+using Reco.Infrastructure;
+using Reco.Infrastructure.Persistence;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -34,11 +36,8 @@ builder.Services.AddSingleton<ITrackEnrichmentService, TrackEnrichmentService>()
 builder.Services.AddScoped<IRecommendationOrchestrationService, RecommendationOrchestrationService>();
 builder.Services.AddScoped<IDiaryRepository, DiaryRepository>();
 builder.Services.AddScoped<IDiaryService, DiaryService>();
-builder.Services.AddDbContext<AppDbContext>(options =>
-{
-    var dbPath = builder.Configuration["REASONIC_DB_PATH"] ?? "reasonic.db";
-    options.UseSqlite($"Data Source={dbPath}");
-});
+builder.Services.AddApplication();
+builder.Services.AddInfrastructure(builder.Configuration);
 
 builder.Services.AddControllers();
 builder.Services.AddOpenApi();

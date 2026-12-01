@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Coverage settings for the backend test projects.
+  Usage: dotnet test Reco.sln -settings tests/coverage.runsettings -collect:"XPlat Code Coverage"
+  Only generated EF Core migration code is excluded from coverage.
+-->
+<RunSettings>
+  <DataCollectionRunSettings>
+    <DataCollectors>
+      <DataCollector friendlyName="XPlat code coverage">
+        <Configuration>
+          <Format>cobertura</Format>
+          <Include>[Reco.Domain]*,[Reco.Application]*,[Reco.Infrastructure]*,[Reco.Api]*</Include>
+          <ExcludeByFile>**/Persistence/Migrations/*.cs</ExcludeByFile>
+          <ExcludeByAttribute>GeneratedCodeAttribute</ExcludeByAttribute>
+        </Configuration>
+      </DataCollector>
+    </DataCollectors>
+  </DataCollectionRunSettings>
+</RunSettings>
