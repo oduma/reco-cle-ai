@@ -1,27 +1,33 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// Contract (Sub-Issue #34, Epic #6) - composition root smoke test.
+// Contract (Sub-Issue #34, Epic #6; extended by Sub-Issue #45, Epic #2 FR-5.4 / AC-1 / AC-9) -
+// composition root smoke test.
 //
-//   Program.cs registers:  builder.Services.AddApplication();
-//                          builder.Services.AddInfrastructure(builder.Configuration);
-//   in place of the inline AddDbContext<AppDbContext>, keeping every legacy registration,
-//   seeding, startup checks, middleware and /health unchanged.
+//   Program.cs registers AddApplication() + AddInfrastructure(configuration); the legacy raw ADO.NET
+//   AppSettingsRepository / PromptSetRepository / DiaryRepository / DiaryService are gone. Inside the
+//   startup CreateAsyncScope(), right after MigrateAsync(), it sends SeedApplicationSettingsCommand
+//   (overrides: GEMINI_API_KEY, LASTFM_API_KEY, CLEMENTINE_DB_PATH from IConfiguration) and logs the
+//   GEMINI_API_KEY / CLEMENTINE_DB_PATH startup checks through the scoped IAppSettingsReader, using
+//   SecretLogFormatter so a key is never logged in full (and a short key never partially).
 //
 //   * the host boots against REASONIC_DB_PATH and applies all 7 EF Core migrations
+//   * app_setting_defaults and app_settings are seeded with every setting + prompt default
+//   * a user-edited value survives a second boot (INSERT-if-missing semantics)
+//   * an environment override is seeded only when the key is absent, never overwriting an existing value
 //   * GET /health → 200
-//   * a request scope resolves ISender (MediatR), IDomainEventDispatcher, IUnitOfWork,
-//     IDateTimeProvider, AppDbContext and the legacy Reco.Api.Services.IAppSettingsService
+//   * a request scope resolves MediatR/UoW plumbing, the Application ports, the LLM gateways and the
+//     legacy IAppSettingsService / IPromptSetService bridges
 //
 // DB isolation:
 //   builder.UseSetting("REASONIC_DB_PATH", <unique temp file>). WebApplicationFactory feeds
 //   UseSetting values into the host configuration, and every consumer of REASONIC_DB_PATH
-//   reads it lazily from the final IConfiguration: the AddDbContext options lambda runs when
-//   the context is first resolved (after Build), and the legacy ADO.NET repositories
-//   (AppSettingsRepository, SessionHistoryRepository, PromptSetRepository, DiaryRepository)
-//   take IConfiguration via DI and are constructed after Build. The fixture also proves the
+//   reads it lazily from the final IConfiguration (the AddDbContext options lambda runs when the
+//   context is first resolved, after Build; the remaining Phase 3B ADO.NET repositories take
+//   IConfiguration via DI and are constructed after Build). The fixture also proves the
 //   isolation: the tracked src/server/Reco.Api/reasonic.db must be byte-identical afterwards
 //   and no reasonic.db may appear in the test's working/base directory.
 // ─────────────────────────────────────────────────────────────────────────────
 
+using System.Collections.Concurrent;
 using System.Net;
 using System.Security.Cryptography;
 using MediatR;
@@ -30,37 +36,116 @@ using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Reco.Api.Services;
 using Reco.Application.Common.Abstractions;
+using Reco.Application.LibraryIntegration.Abstractions;
+using Reco.Application.MusicalDiary.Abstractions;
+using Reco.Application.SettingsAndPrompts.Abstractions;
+using Reco.Domain.SettingsAndPrompts;
 using Reco.Infrastructure.Persistence;
 
 namespace Reco.Api.Tests.Hosting;
 
-public sealed class CompositionRootFactory : WebApplicationFactory<Program>
+/// <summary>
+/// Boots <see cref="Program"/> against a temp <c>REASONIC_DB_PATH</c>. Provider keys and the Clementine path
+/// default to empty so a developer's real values never leak into the host; <paramref name="settings"/> may
+/// override them. When <paramref name="ownsDatabase"/> is <see langword="false"/> the DB file is left on disk
+/// (for multi-boot tests that manage its lifetime themselves).
+/// </summary>
+public sealed class CompositionRootFactory(
+    string? dbPath = null,
+    IReadOnlyDictionary<string, string>? settings = null,
+    bool ownsDatabase = true) : WebApplicationFactory<Program>
 {
     public string DbPath { get; } =
-        Path.Combine(Path.GetTempPath(), $"reco-host-test-{Guid.NewGuid():N}.db");
+        dbPath ?? Path.Combine(Path.GetTempPath(), $"reco-host-test-{Guid.NewGuid():N}.db");
+
+    /// <summary>Every formatted log message written by the host (startup included).</summary>
+    public ConcurrentQueue<string> Logs { get; } = new();
 
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
         builder.UseSetting("REASONIC_DB_PATH", DbPath);
 
         // Never let a developer's real provider keys or Clementine path leak into this host
-        // (Program.cs logs a key prefix at startup and seeds these values into the DB).
-        builder.UseSetting("GEMINI_API_KEY", string.Empty);
-        builder.UseSetting("LASTFM_API_KEY", string.Empty);
-        builder.UseSetting("CLEMENTINE_DB_PATH", string.Empty);
+        // (Program.cs logs the key state at startup and seeds these values into the DB).
+        builder.UseSetting(AppSettingKeys.GeminiApiKey, string.Empty);
+        builder.UseSetting(AppSettingKeys.LastFmApiKey, string.Empty);
+        builder.UseSetting(AppSettingKeys.ClementineDbPath, string.Empty);
+        foreach (var (key, value) in settings ?? new Dictionary<string, string>())
+        {
+            builder.UseSetting(key, value);
+        }
+
+        builder.ConfigureLogging(logging => logging.AddProvider(new CapturingLoggerProvider(Logs)));
     }
 
     public override async ValueTask DisposeAsync()
     {
         await base.DisposeAsync();
         SqliteConnection.ClearAllPools();
-        foreach (var path in new[] { DbPath, DbPath + "-journal", DbPath + "-wal", DbPath + "-shm" })
+        if (ownsDatabase) DeleteDatabaseFiles(DbPath);
+    }
+
+    public static void DeleteDatabaseFiles(string dbPath)
+    {
+        foreach (var path in new[] { dbPath, dbPath + "-journal", dbPath + "-wal", dbPath + "-shm" })
         {
             if (File.Exists(path)) File.Delete(path);
         }
     }
+
+    private sealed class CapturingLoggerProvider(ConcurrentQueue<string> sink) : ILoggerProvider
+    {
+        public ILogger CreateLogger(string categoryName) => new CapturingLogger(sink);
+
+        public void Dispose()
+        {
+        }
+    }
+
+    private sealed class CapturingLogger(ConcurrentQueue<string> sink) : ILogger
+    {
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
+            Func<TState, Exception?, string> formatter) => sink.Enqueue(formatter(state, exception));
+    }
+}
+
+/// <summary>Tiny raw-SQLite probe used only to inspect what the host wrote (tests, not production code).</summary>
+internal static class DbProbe
+{
+    public static async Task<object?> ScalarAsync(string dbPath, string sql, params (string Name, object Value)[] parameters)
+    {
+        await using var conn = new SqliteConnection($"Data Source={dbPath};Pooling=False");
+        await conn.OpenAsync();
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = sql;
+        foreach (var (name, value) in parameters) cmd.Parameters.AddWithValue(name, value);
+        return await cmd.ExecuteScalarAsync();
+    }
+
+    public static async Task<HashSet<string>> KeysAsync(string dbPath, string table)
+    {
+        await using var conn = new SqliteConnection($"Data Source={dbPath};Pooling=False");
+        await conn.OpenAsync();
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = $"SELECT key FROM {table};";
+        var keys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        await using var reader = await cmd.ExecuteReaderAsync();
+        while (await reader.ReadAsync()) keys.Add(reader.GetString(0));
+        return keys;
+    }
+
+    public static Task<object?> SettingAsync(string dbPath, string key) =>
+        ScalarAsync(dbPath, "SELECT value FROM app_settings WHERE key = $key;", ("$key", key));
+
+    public static Task<object?> SetSettingAsync(string dbPath, string key, string value) =>
+        ScalarAsync(dbPath, "UPDATE app_settings SET value = $value WHERE key = $key;", ("$key", key), ("$value", value));
 }
 
 public sealed class CompositionRootTests : IAsyncLifetime
@@ -100,7 +185,14 @@ public sealed class CompositionRootTests : IAsyncLifetime
     [InlineData(typeof(IUnitOfWork))]
     [InlineData(typeof(IDateTimeProvider))]
     [InlineData(typeof(AppDbContext))]
+    [InlineData(typeof(IAppSettingsRepository))]
+    [InlineData(typeof(IAppSettingsReader))]
+    [InlineData(typeof(IPromptSetRepository))]
+    [InlineData(typeof(IDiaryRepository))]
+    [InlineData(typeof(IGeminiGateway))]
+    [InlineData(typeof(IOllamaGateway))]
     [InlineData(typeof(IAppSettingsService))]
+    [InlineData(typeof(IPromptSetService))]
     public async Task RequestScope_ResolvesService(Type serviceType)
     {
         await using var scope = _factory.Services.CreateAsyncScope();
@@ -111,16 +203,58 @@ public sealed class CompositionRootTests : IAsyncLifetime
     }
 
     [Fact]
+    public void LegacyRawAdoNetSettingsPromptSetAndDiaryTypes_AreGone()
+    {
+        string[] legacyNames =
+        [
+            "AppSettingsRepository", "IAppSettingsRepository", "PromptSetRepository", "IPromptSetRepository",
+            "DiaryRepository", "IDiaryRepository", "DiaryService", "IDiaryService", "DiaryDayData",
+        ];
+
+        var apiTypeNames = typeof(Program).Assembly.GetTypes()
+            .Where(t => t.Namespace is "Reco.Api.Services" or "Reco.Api.Models")
+            .Select(t => t.Name);
+
+        apiTypeNames.Should().NotIntersectWith(legacyNames, "AC-1: Phase 3A tables are reached only through EF Core");
+    }
+
+    [Fact]
     public async Task Host_AppliesAllMigrations_ToTheConfiguredTempDatabase()
     {
         File.Exists(_factory.DbPath).Should().BeTrue("the host must create the DB at REASONIC_DB_PATH");
 
-        await using var conn = new SqliteConnection($"Data Source={_factory.DbPath};Pooling=False");
-        await conn.OpenAsync();
-        await using var cmd = conn.CreateCommand();
-        cmd.CommandText = "SELECT COUNT(*) FROM __EFMigrationsHistory;";
+        var count = await DbProbe.ScalarAsync(_factory.DbPath, "SELECT COUNT(*) FROM __EFMigrationsHistory;");
 
-        Convert.ToInt32(await cmd.ExecuteScalarAsync()).Should().Be(ExpectedMigrationCount);
+        Convert.ToInt32(count).Should().Be(ExpectedMigrationCount);
+    }
+
+    [Fact]
+    public async Task Host_SeedsEveryDefault_IntoAppSettingDefaultsAndAppSettings()
+    {
+        var expectedKeys = SettingDefaults.All.Keys.Concat(PromptDefaults.All.Keys).ToList();
+
+        var defaults = await DbProbe.KeysAsync(_factory.DbPath, "app_setting_defaults");
+        var settings = await DbProbe.KeysAsync(_factory.DbPath, "app_settings");
+
+        defaults.Should().BeEquivalentTo(expectedKeys);
+        settings.Should().Contain(expectedKeys);
+        (await DbProbe.SettingAsync(_factory.DbPath, AppSettingKeys.ClementineExePath))
+            .Should().Be(SettingDefaults.ClementineExePath);
+    }
+
+    [Fact]
+    public async Task Host_WithBlankEnvironmentOverrides_SeedsNoSecretsOrClementinePath()
+    {
+        var settings = await DbProbe.KeysAsync(_factory.DbPath, "app_settings");
+
+        settings.Should().NotContain([AppSettingKeys.GeminiApiKey, AppSettingKeys.LastFmApiKey, AppSettingKeys.ClementineDbPath]);
+    }
+
+    [Fact]
+    public void Host_WithoutGeminiKey_LogsNotSetWarning_AndMissingClementinePath()
+    {
+        _factory.Logs.Should().Contain(m => m.StartsWith("GEMINI_API_KEY is not set."));
+        _factory.Logs.Should().Contain(m => m.Contains("Clementine database copy not found at (not set)"));
     }
 
     [Fact]
@@ -161,5 +295,116 @@ public sealed class CompositionRootTests : IAsyncLifetime
         if (path is null || !File.Exists(path)) return null;
         using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
         return Convert.ToHexString(SHA256.HashData(stream));
+    }
+}
+
+/// <summary>Multi-boot seeding semantics and the startup log checks (Sub-Issue #45).</summary>
+public sealed class CompositionRootSeedingTests : IDisposable
+{
+    private readonly string _dbPath = Path.Combine(Path.GetTempPath(), $"reco-host-seed-test-{Guid.NewGuid():N}.db");
+
+    public void Dispose()
+    {
+        SqliteConnection.ClearAllPools();
+        CompositionRootFactory.DeleteDatabaseFiles(_dbPath);
+    }
+
+    private CompositionRootFactory Boot(IReadOnlyDictionary<string, string>? settings = null)
+    {
+        var factory = new CompositionRootFactory(_dbPath, settings, ownsDatabase: false);
+        _ = factory.Services; // runs migrations + seeding + startup checks
+        return factory;
+    }
+
+    [Fact]
+    public async Task SecondBoot_PreservesUserEditedValues_AndDoesNotReapplyMigrations()
+    {
+        await using (Boot())
+        {
+        }
+
+        await DbProbe.SetSettingAsync(_dbPath, AppSettingKeys.GeminiModel, "user-chosen-model");
+
+        await using (Boot())
+        {
+        }
+
+        (await DbProbe.SettingAsync(_dbPath, AppSettingKeys.GeminiModel)).Should().Be("user-chosen-model");
+        Convert.ToInt32(await DbProbe.ScalarAsync(_dbPath, "SELECT COUNT(*) FROM __EFMigrationsHistory;")).Should().Be(7);
+        (await DbProbe.ScalarAsync(_dbPath, "SELECT value FROM app_setting_defaults WHERE key = $key;",
+            ("$key", AppSettingKeys.GeminiModel))).Should().Be(SettingDefaults.All[AppSettingKeys.GeminiModel]);
+    }
+
+    [Fact]
+    public async Task EnvironmentOverrides_AreSeededOnlyWhenAbsent_AndNeverOverwriteExistingValues()
+    {
+        var clementineDb = Path.Combine(Path.GetTempPath(), $"reco-missing-clementine-{Guid.NewGuid():N}.db");
+
+        await using (Boot(new Dictionary<string, string>
+        {
+            [AppSettingKeys.GeminiApiKey] = "first-gemini-key-123",
+            [AppSettingKeys.LastFmApiKey] = "first-lastfm-key-123",
+            [AppSettingKeys.ClementineDbPath] = clementineDb,
+        }))
+        {
+        }
+
+        (await DbProbe.SettingAsync(_dbPath, AppSettingKeys.GeminiApiKey)).Should().Be("first-gemini-key-123");
+        (await DbProbe.SettingAsync(_dbPath, AppSettingKeys.LastFmApiKey)).Should().Be("first-lastfm-key-123");
+        (await DbProbe.SettingAsync(_dbPath, AppSettingKeys.ClementineDbPath)).Should().Be(clementineDb);
+
+        await using (Boot(new Dictionary<string, string>
+        {
+            [AppSettingKeys.GeminiApiKey] = "second-gemini-key-456",
+            [AppSettingKeys.LastFmApiKey] = "second-lastfm-key-456",
+            [AppSettingKeys.ClementineDbPath] = "/somewhere/else.db",
+        }))
+        {
+        }
+
+        (await DbProbe.SettingAsync(_dbPath, AppSettingKeys.GeminiApiKey)).Should().Be("first-gemini-key-123");
+        (await DbProbe.SettingAsync(_dbPath, AppSettingKeys.LastFmApiKey)).Should().Be("first-lastfm-key-123");
+        (await DbProbe.SettingAsync(_dbPath, AppSettingKeys.ClementineDbPath)).Should().Be(clementineDb);
+    }
+
+    [Fact]
+    public async Task StartupLog_LongGeminiKey_LogsOnlyAShortPrefix_AndMissingClementineFile()
+    {
+        const string key = "AIzaSyFakeLongGeminiKey000";
+        var clementineDb = Path.Combine(Path.GetTempPath(), $"reco-missing-clementine-{Guid.NewGuid():N}.db");
+
+        await using var factory = Boot(new Dictionary<string, string>
+        {
+            [AppSettingKeys.GeminiApiKey] = key,
+            [AppSettingKeys.ClementineDbPath] = clementineDb,
+        });
+
+        factory.Logs.Should().Contain("GEMINI_API_KEY configured (AIza…)");
+        factory.Logs.Should().NotContain(m => m.Contains(key));
+        factory.Logs.Should().Contain(m => m.Contains($"Clementine database copy not found at {clementineDb}"));
+    }
+
+    [Fact]
+    public async Task StartupLog_ShortGeminiKey_NeverLogsAnySubstring_AndExistingClementineFileIsFound()
+    {
+        const string key = "short7!";
+        var clementineDb = Path.Combine(Path.GetTempPath(), $"reco-present-clementine-{Guid.NewGuid():N}.db");
+        await File.WriteAllTextAsync(clementineDb, string.Empty);
+        try
+        {
+            await using var factory = Boot(new Dictionary<string, string>
+            {
+                [AppSettingKeys.GeminiApiKey] = key,
+                [AppSettingKeys.ClementineDbPath] = clementineDb,
+            });
+
+            factory.Logs.Should().Contain("GEMINI_API_KEY configured (set)");
+            factory.Logs.Should().NotContain(m => m.Contains("shor"));
+            factory.Logs.Should().Contain($"Clementine database copy found at {clementineDb}");
+        }
+        finally
+        {
+            File.Delete(clementineDb);
+        }
     }
 }
