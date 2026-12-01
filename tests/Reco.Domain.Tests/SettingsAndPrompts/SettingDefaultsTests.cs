@@ -12,6 +12,7 @@ namespace Reco.Domain.Tests.SettingsAndPrompts;
 //       public static string ClementineExePath { get; }
 //
 //       // The 14 non-secret, non-prompt defaults copied VERBATIM from legacy AppSettingDefaults.All,
+//       // plus AUTO_SWITCH_TO_DISCUSS_AFTER_RECOMMENDATIONS = "false" (Epic #65 FR-3),
 //       // keyed by AppSettingKeys, StringComparer.OrdinalIgnoreCase. No secret keys, no prompt keys.
 //       public static IReadOnlyDictionary<string, string> All { get; }
 //   }
@@ -39,7 +40,14 @@ public class SettingDefaultsTests
             ["RECOMMENDATION_HISTORY_MAX_ROWS"] = "10000",
             ["SESSION_MEMORY_SIZE"] = "25",
             ["SESSION_DEFAULT_TRACK_DURATION_SECONDS"] = "210",
+            ["AUTO_SWITCH_TO_DISCUSS_AFTER_RECOMMENDATIONS"] = "false",
         });
+    }
+
+    [Fact]
+    public void AutoSwitchToDiscussAfterRecommendations_DefaultsToFalse()
+    {
+        SettingDefaults.All[AppSettingKeys.AutoSwitchToDiscussAfterRecommendations].Should().Be("false");
     }
 
     [Fact]

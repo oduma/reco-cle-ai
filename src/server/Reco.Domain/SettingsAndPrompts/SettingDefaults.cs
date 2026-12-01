@@ -26,6 +26,7 @@ public static class SettingDefaults
             [AppSettingKeys.RecommendationHistoryMaxRows] = "10000",
             [AppSettingKeys.SessionMemorySize] = "25",
             [AppSettingKeys.SessionDefaultTrackDurationSeconds] = "210",
+            [AppSettingKeys.AutoSwitchToDiscussAfterRecommendations] = "false",
         };
 
     /// <summary>

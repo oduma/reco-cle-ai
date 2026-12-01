@@ -49,6 +49,9 @@ public static class AppSettingKeys
     /// <summary>Assumed track duration when unknown.</summary>
     public const string SessionDefaultTrackDurationSeconds = "SESSION_DEFAULT_TRACK_DURATION_SECONDS";
 
+    /// <summary>Whether the chat switches to Discuss mode after a successful recommendation.</summary>
+    public const string AutoSwitchToDiscussAfterRecommendations = "AUTO_SWITCH_TO_DISCUSS_AFTER_RECOMMENDATIONS";
+
     // ── Prompt settings ───────────────────────────────────────────────────────
 
     /// <summary>Legacy global recommendation instruction.</summary>
