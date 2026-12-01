@@ -88,12 +88,12 @@ public sealed class SliceHooksTests
         "EnvironmentalContext",
     };
 
-    // Hooks still in their Phase 2 "registers nothing" state. SettingsAndPrompts (Phase 3A #41) and
-    // MusicalDiary (Phase 3A #42) now register their adapters; see their *ServiceCollectionExtensionsTests.cs.
+    // Hooks still in their Phase 2 "registers nothing" state. SettingsAndPrompts (Phase 3A #41),
+    // MusicalDiary (Phase 3A #42) and SessionHistory (Phase 3B #50) now register their adapters;
+    // see their *ServiceCollectionExtensionsTests.cs.
     public static TheoryData<string> PlaceholderHookNames => new()
     {
         "Recommendations",
-        "SessionHistory",
         "LibraryIntegration",
         "EnvironmentalContext",
     };
@@ -155,6 +155,20 @@ public sealed class SliceHooksTests
 
         result.Should().BeSameAs(services);
         services.Count.Should().Be(countBefore + 1);
+        services[0].ServiceType.Should().Be(typeof(object));
+    }
+
+    [Fact]
+    public void SessionHistoryHook_ReturnsSameInstance_AndAddsItsRepositoryAndAssembler()
+    {
+        var services = new ServiceCollection();
+        services.AddSingleton<object>(new object()); // a pre-existing registration must survive untouched
+        var countBefore = services.Count;
+
+        var result = Hooks["SessionHistory"](services, EmptyConfiguration());
+
+        result.Should().BeSameAs(services);
+        services.Count.Should().Be(countBefore + 2);
         services[0].ServiceType.Should().Be(typeof(object));
     }
 
