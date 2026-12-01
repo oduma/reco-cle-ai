@@ -9,6 +9,8 @@
 //   * IGeminiGateway / IOllamaGateway / ILastFmGateway and the Clementine library + launcher gateways
 //     are replaced with NSubstitute fakes, so no provider is called and no process is ever launched
 //     (defaults: empty local library, no album art, successful launch)
+//   * IEnvironmentalContextGateway (Phase 3C) is a fake too, so no test reaches geo.kamero.ai or
+//     Open-Meteo (default: no location, i.e. the degraded all-null context)
 // ─────────────────────────────────────────────────────────────────────────────
 
 using Microsoft.AspNetCore.Hosting;
@@ -42,8 +44,11 @@ public sealed class ReasonicApiFactory : WebApplicationFactory<Program>
 
     public IClementineLauncherGateway ClementineLauncher { get; } = Substitute.For<IClementineLauncherGateway>();
 
+    public IEnvironmentalContextGateway EnvironmentalContext { get; } = Substitute.For<IEnvironmentalContextGateway>();
+
     public ReasonicApiFactory()
     {
+        EnvironmentalContext.GetLocationAsync(default).ReturnsForAnyArgs((GeoLocation?)null);
         LastFm.GetAlbumArtUrlAsync(default!, default).ReturnsForAnyArgs((string?)null);
         ClementineLibrary.LoadInventoryAsync(default).ReturnsForAnyArgs(Array.Empty<LocalTrackRecord>());
         ClementineLauncher.AddToPlaylistAsync(default!, default).ReturnsForAnyArgs(ClementineLaunchResult.Success);
@@ -68,6 +73,8 @@ public sealed class ReasonicApiFactory : WebApplicationFactory<Program>
             services.AddScoped(_ => LastFm);
             services.AddScoped(_ => ClementineLibrary);
             services.AddScoped(_ => ClementineLauncher);
+            services.RemoveAll<IEnvironmentalContextGateway>();
+            services.AddScoped(_ => EnvironmentalContext);
         });
     }
 
