@@ -1,6 +1,8 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Reco.Api.Services;
 using Reco.Application;
+using Reco.Application.LibraryIntegration.Abstractions;
 using Reco.Infrastructure;
 using Reco.Infrastructure.Persistence;
 
@@ -38,6 +40,8 @@ builder.Services.AddScoped<IDiaryRepository, DiaryRepository>();
 builder.Services.AddScoped<IDiaryService, DiaryService>();
 builder.Services.AddApplication();
 builder.Services.AddInfrastructure(builder.Configuration);
+builder.Services.TryAddScoped<IGeminiGateway, LegacyGeminiGatewayAdapter>();
+builder.Services.TryAddScoped<IOllamaGateway, LegacyOllamaGatewayAdapter>();
 
 builder.Services.AddControllers();
 builder.Services.AddOpenApi();
