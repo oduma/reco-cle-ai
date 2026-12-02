@@ -35,8 +35,10 @@ public sealed class SettingsHttpTests : HttpTestBase
         var settings = await GetSettingsAsync();
 
         settings.Should().Contain("GEMINI_API_KEY", ReasonicApiFactory.GeminiApiKey);
-        settings.Should().Contain("LASTFM_API_KEY", ReasonicApiFactory.LastFmApiKey);
         settings.Should().Contain("GEMINI_MODEL", "gemini-2.5-pro");
+        settings.Should().Contain("DEEZER_BASE_URL", "https://api.deezer.com/search/album");
+        settings.Keys.Should().NotContain(key => key.StartsWith("LASTFM", StringComparison.OrdinalIgnoreCase),
+            "Epic #83: LASTFM_API_KEY is never seeded, even when still present in configuration");
         settings.Should().Contain("ACTIVE_PROMPT_SET_NAME", "Default");
 
         var storedKeys = await Factory.QueryAsync(db => db.AppSettings.Select(s => s.Key).ToListAsync());
@@ -59,6 +61,8 @@ public sealed class SettingsHttpTests : HttpTestBase
         defaults.Should().Contain("GEMINI_MODEL", "gemini-2.5-pro");
         defaults.Should().Contain("RECOMMENDATION_MAX_TRACKS", "20");
         defaults.Should().NotContainKey("GEMINI_API_KEY");
+        defaults.Should().Contain("DEEZER_BASE_URL", "https://api.deezer.com/search/album");
+        defaults.Keys.Should().NotContain(key => key.StartsWith("LASTFM", StringComparison.OrdinalIgnoreCase));
     }
 
     [Fact]
@@ -73,7 +77,7 @@ public sealed class SettingsHttpTests : HttpTestBase
                 ["GEMINI_MODEL"] = "gemini-test-model",  // update an existing row
                 ["OLLAMA_SHOUT_MODEL"] = "   ",          // whitespace → delete
                 ["OLLAMA_WHISPER_MODEL"] = "",           // empty → delete
-                ["LASTFM_BASE_URL"] = null,              // null → delete
+                ["DEEZER_BASE_URL"] = null,              // null → delete
                 ["NOT_STORED_YET"] = null,               // delete of a missing key is a no-op
             },
         });
@@ -84,7 +88,7 @@ public sealed class SettingsHttpTests : HttpTestBase
         var settings = await GetSettingsAsync();
         settings.Should().Contain("AVOIDED_ARTISTS", avoided);
         settings.Should().Contain("GEMINI_MODEL", "gemini-test-model");
-        settings.Should().NotContainKeys("OLLAMA_SHOUT_MODEL", "OLLAMA_WHISPER_MODEL", "LASTFM_BASE_URL", "NOT_STORED_YET");
+        settings.Should().NotContainKeys("OLLAMA_SHOUT_MODEL", "OLLAMA_WHISPER_MODEL", "DEEZER_BASE_URL", "NOT_STORED_YET");
         settings.Should().Contain("GEMINI_API_KEY", ReasonicApiFactory.GeminiApiKey);
     }
 

@@ -179,10 +179,10 @@ public sealed class SliceHooksTests
         services[0].ServiceType.Should().Be(typeof(object));
         services.Should().ContainSingle(d => d.ServiceType == typeof(Reco.Application.LibraryIntegration.Abstractions.IGeminiGateway));
         services.Should().ContainSingle(d => d.ServiceType == typeof(Reco.Application.LibraryIntegration.Abstractions.IOllamaGateway));
-        services.Should().ContainSingle(d => d.ServiceType == typeof(Reco.Application.LibraryIntegration.Abstractions.ILastFmGateway));
+        services.Should().ContainSingle(d => d.ServiceType == typeof(Reco.Application.LibraryIntegration.Abstractions.IAlbumArtGateway));
         services.Should().ContainSingle(d => d.ServiceType == typeof(Reco.Application.LibraryIntegration.Abstractions.IClementineLibraryGateway));
         services.Should().ContainSingle(d => d.ServiceType == typeof(Reco.Application.LibraryIntegration.Abstractions.IClementineLauncherGateway));
-        services.Should().ContainSingle(d => d.ServiceType == typeof(LastFmArtCache));
+        services.Should().ContainSingle(d => d.ServiceType == typeof(AlbumArtCache));
         services.Should().ContainSingle(d => d.ServiceType == typeof(ClementineInventoryCache));
         services.Should().ContainSingle(d => d.ServiceType == typeof(IProcessLauncher));
         services.Should().ContainSingle(d => d.ServiceType == typeof(Reco.Application.Recommendations.TrackEnricher));

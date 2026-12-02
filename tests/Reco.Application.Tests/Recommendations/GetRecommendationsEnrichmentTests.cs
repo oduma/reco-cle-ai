@@ -1,10 +1,10 @@
 // -----------------------------------------------------------------------------
 // Contract under test (Sub-Issue #49, Epic #3 FR-1.8):
-//   No tracks after filtering -> no Clementine / Last.fm calls, Message "No specific tracks were identified
+//   No tracks after filtering -> no Clementine / album-art calls, Message "No specific tracks were identified
 //   for this request.". Otherwise TrackEnricher.MatchAsync, then LOCAL tracks are filtered through
 //   ISuggestionCache (TTL = RECOMMENDATION_SUGGESTION_CACHE_MINUTES from IAppSettingsReader, default 60,
 //   clamped >= 0); when every local track is cached they are all returned; discovery tracks are always
-//   returned; original order is preserved; MarkAsSuggested(localToReturn, TTL); then Last.fm album art.
+//   returned; original order is preserved; MarkAsSuggested(localToReturn, TTL); then one batch album-art lookup.
 //   Library unavailable -> TrackEnrichmentResult.LibraryUnavailableMessage.
 // Ported from legacy AlbumArtEnrichmentTests.
 // -----------------------------------------------------------------------------
@@ -27,7 +27,7 @@ public class GetRecommendationsEnrichmentTests
     // ── No tracks ─────────────────────────────────────────────────────────
 
     [Fact]
-    public async Task NoTracks_SkipsLibraryAndLastFm()
+    public async Task NoTracks_SkipsLibraryAndAlbumArt()
     {
         _h.GivenGemini(Narrative);
 
@@ -37,7 +37,7 @@ public class GetRecommendationsEnrichmentTests
         result.Message.Should().Be("No specific tracks were identified for this request.");
         result.Mode.Should().Be(ChatMode.Recommend);
         await _h.Library.DidNotReceiveWithAnyArgs().LoadInventoryAsync(default);
-        await _h.LastFm.DidNotReceiveWithAnyArgs().GetAlbumArtUrlAsync(default!, default);
+        await _h.AlbumArt.DidNotReceiveWithAnyArgs().GetAlbumArtUrlsAsync(default!, default);
         _h.Cache.ReceivedCalls().Should().BeEmpty();
     }
 
@@ -67,13 +67,14 @@ public class GetRecommendationsEnrichmentTests
         result.Tracks.Should().Equal(
             new EnrichedTrack("So What", "Miles Davis", "Kind of Blue", true, "/music/so-what.flac", 545, "art:So What"),
             new EnrichedTrack("Naima", "John Coltrane", null, false, null, null, "art:Naima"));
-        await _h.LastFm.Received(2).GetAlbumArtUrlAsync(Arg.Any<TrackIdentity>(), Arg.Any<CancellationToken>());
+        await _h.AlbumArt.Received(1).GetAlbumArtUrlsAsync(Arg.Any<IReadOnlyList<TrackIdentity>>(), Arg.Any<CancellationToken>());
     }
 
     [Fact]
-    public async Task LastFmReturningNull_DoesNotBreakResponse()
+    public async Task AlbumArtReturningNull_DoesNotBreakResponse()
     {
-        _h.LastFm.GetAlbumArtUrlAsync(Arg.Any<TrackIdentity>(), Arg.Any<CancellationToken>()).Returns((string?)null);
+        _h.AlbumArt.GetAlbumArtUrlsAsync(Arg.Any<IReadOnlyList<TrackIdentity>>(), Arg.Any<CancellationToken>())
+            .Returns(ci => (IReadOnlyList<string?>)[.. ci.Arg<IReadOnlyList<TrackIdentity>>().Select(_ => (string?)null)]);
 
         var result = await _h.SendAsync();
 

@@ -82,7 +82,7 @@ public class SeedApplicationSettingsCommandHandlerTests
         var overrides = new Dictionary<string, string?>
         {
             [AppSettingKeys.GeminiApiKey] = null,
-            [AppSettingKeys.LastFmApiKey] = "",
+            ["OTHER_BLANK_OVERRIDE"] = "",
             [AppSettingKeys.ClementineDbPath] = "   ",
         };
 
@@ -99,7 +99,7 @@ public class SeedApplicationSettingsCommandHandlerTests
         var overrides = new Dictionary<string, string?>
         {
             [AppSettingKeys.GeminiApiKey] = "gemini-secret",
-            [AppSettingKeys.LastFmApiKey] = null,
+            ["OTHER_NULL_OVERRIDE"] = null,
             [AppSettingKeys.ClementineDbPath] = @"C:\music\clementine.db",
         };
 

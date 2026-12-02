@@ -10,6 +10,14 @@ using Reco.Infrastructure.Persistence;
 
 var builder = WebApplication.CreateBuilder(args);
 
+// Validate the whole container at startup in every environment (not only Development): a missing
+// registration or a Singleton capturing a Scoped service (e.g. a cache holding the DbContext) fails the boot.
+builder.Host.UseDefaultServiceProvider(options =>
+{
+    options.ValidateOnBuild = true;
+    options.ValidateScopes = true;
+});
+
 // Every feature (settings, prompt sets, diary, recommendations, session memory, Clementine) is served
 // through MediatR handlers (AddApplication) over EF Core repositories and provider gateways (AddInfrastructure).
 builder.Services.AddApplication();
@@ -39,13 +47,12 @@ await using (var scope = app.Services.CreateAsyncScope())
 
     // ── Settings seeding ─────────────────────────────────────────────────────
     // Refreshes app_setting_defaults (always upsert), inserts missing defaults into app_settings
-    // (user overrides are never touched), then seeds the API keys / Clementine DB path from the
+    // (user overrides are never touched), then seeds the Gemini API key / Clementine DB path from the
     // environment only when absent. Once present in the DB those env vars are no longer required.
     var sender = scope.ServiceProvider.GetRequiredService<ISender>();
     await sender.Send(new SeedApplicationSettingsCommand(new Dictionary<string, string?>
     {
         [AppSettingKeys.GeminiApiKey] = app.Configuration[AppSettingKeys.GeminiApiKey],
-        [AppSettingKeys.LastFmApiKey] = app.Configuration[AppSettingKeys.LastFmApiKey],
         [AppSettingKeys.ClementineDbPath] = app.Configuration[AppSettingKeys.ClementineDbPath],
     }));
 

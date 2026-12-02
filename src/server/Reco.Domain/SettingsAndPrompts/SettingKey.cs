@@ -10,8 +10,7 @@ public sealed class SettingKey : ValueObject
     private SettingKey(string value)
     {
         Value = value;
-        IsSecret = string.Equals(value, AppSettingKeys.GeminiApiKey, StringComparison.OrdinalIgnoreCase)
-            || string.Equals(value, AppSettingKeys.LastFmApiKey, StringComparison.OrdinalIgnoreCase);
+        IsSecret = string.Equals(value, AppSettingKeys.GeminiApiKey, StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>Gets the trimmed key with its original casing.</summary>

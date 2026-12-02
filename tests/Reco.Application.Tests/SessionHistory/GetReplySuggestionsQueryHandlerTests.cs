@@ -26,7 +26,7 @@ public class GetReplySuggestionsQueryHandlerTests
 
     private readonly ISessionHistoryRepository _repository = Substitute.For<ISessionHistoryRepository>();
     private readonly IClementineLibraryGateway _library = Substitute.For<IClementineLibraryGateway>();
-    private readonly ILastFmGateway _lastFm = Substitute.For<ILastFmGateway>();
+    private readonly IAlbumArtGateway _albumArt = Substitute.For<IAlbumArtGateway>();
     private readonly IAppSettingsReader _settings = Substitute.For<IAppSettingsReader>();
 
     public GetReplySuggestionsQueryHandlerTests()
@@ -34,12 +34,13 @@ public class GetReplySuggestionsQueryHandlerTests
         _settings.GetDoubleAsync(Arg.Any<SettingKey>(), Arg.Any<double>(), Arg.Any<CancellationToken>()).Returns(0.75);
         _library.LoadInventoryAsync(Arg.Any<CancellationToken>()).Returns(
             [LocalTrackRecord.Create(BlueInGreen, "/music/blue-in-green.flac", 337)]);
-        _lastFm.GetAlbumArtUrlAsync(BlueInGreen, Arg.Any<CancellationToken>()).Returns("https://art/kind-of-blue.jpg");
-        _lastFm.GetAlbumArtUrlAsync(Naima, Arg.Any<CancellationToken>()).Returns((string?)null);
+        _albumArt.GetAlbumArtUrlsAsync(Arg.Any<IReadOnlyList<TrackIdentity>>(), Arg.Any<CancellationToken>())
+            .Returns(ci => (IReadOnlyList<string?>)[.. ci.Arg<IReadOnlyList<TrackIdentity>>()
+                .Select(t => t == BlueInGreen ? "https://art/kind-of-blue.jpg" : null)]);
     }
 
     private GetReplySuggestionsQueryHandler CreateHandler() =>
-        new(_repository, new TrackEnricher(_library, _lastFm, _settings));
+        new(_repository, new TrackEnricher(_library, _albumArt, _settings));
 
     [Fact]
     public async Task Handle_NoSuggestionsForReply_ReturnsNullWithoutEnriching()
@@ -50,7 +51,7 @@ public class GetReplySuggestionsQueryHandlerTests
 
         result.Should().BeNull();
         await _library.DidNotReceiveWithAnyArgs().LoadInventoryAsync(default);
-        await _lastFm.DidNotReceiveWithAnyArgs().GetAlbumArtUrlAsync(default!, default);
+        await _albumArt.DidNotReceiveWithAnyArgs().GetAlbumArtUrlsAsync(default!, default);
     }
 
     [Fact]

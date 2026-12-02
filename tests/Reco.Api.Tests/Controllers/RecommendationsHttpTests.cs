@@ -37,8 +37,14 @@ public sealed class RecommendationsHttpTests : HttpTestBase
         GeminiReturns(Answer());
         Factory.ClementineLibrary.LoadInventoryAsync(default).ReturnsForAnyArgs(
             [LocalTrackRecord.Create(TrackIdentity.Create("Nightcall", "Kavinsky", "OutRun"), "/music/nightcall.mp3", 258)]);
-        Factory.LastFm.GetAlbumArtUrlAsync(TrackIdentity.Create("Nightcall", "Kavinsky", "OutRun"), Arg.Any<CancellationToken>())
-            .Returns("https://art.example/nightcall.jpg");
+        Factory.AlbumArt.GetAlbumArtUrlsAsync(
+                Arg.Is<IReadOnlyList<TrackIdentity>>(tracks => tracks.SequenceEqual(new[]
+                {
+                    TrackIdentity.Create("Nightcall", "Kavinsky", "OutRun"),
+                    TrackIdentity.Create("Tech Noir", "Gunship"),
+                })),
+                Arg.Any<CancellationToken>())
+            .Returns((IReadOnlyList<string?>)["https://art.example/nightcall.jpg", null]);
 
         var response = await PostPromptAsync();
 
@@ -64,6 +70,8 @@ public sealed class RecommendationsHttpTests : HttpTestBase
         tracks[0].GetProperty("durationSeconds").GetDouble().Should().Be(258);
         tracks[1].GetProperty("inLocalLibrary").GetBoolean().Should().BeFalse();
         tracks[1].GetProperty("album").ValueKind.Should().Be(System.Text.Json.JsonValueKind.Null);
+        tracks[1].GetProperty("albumArtUrl").ValueKind.Should().Be(System.Text.Json.JsonValueKind.Null);
+        await Factory.AlbumArt.ReceivedWithAnyArgs(1).GetAlbumArtUrlsAsync(default!, default);
     }
 
     [Fact]
@@ -143,7 +151,7 @@ public sealed class RecommendationsHttpTests : HttpTestBase
 
         body.Should().NotContain("AIzaSyLEAKED")
             .And.NotContain(ReasonicApiFactory.GeminiApiKey)
-            .And.NotContain(ReasonicApiFactory.LastFmApiKey);
+            .And.NotContain(ReasonicApiFactory.LegacyAlbumArtKey);
     }
 
     // ── Chat mode (Epic #65 FR-7, AC-6, AC-10) ────────────────────────────────

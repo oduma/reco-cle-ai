@@ -17,7 +17,8 @@ public static class SettingDefaults
             [AppSettingKeys.OllamaBaseUrl] = "http://localhost:11434",
             [AppSettingKeys.OllamaWhisperModel] = "llama3.1:8b",
             [AppSettingKeys.OllamaShoutModel] = "gemma4:e4b",
-            [AppSettingKeys.LastFmBaseUrl] = "https://ws.audioscrobbler.com/2.0/",
+
+            [AppSettingKeys.DeezerBaseUrl] = "https://api.deezer.com/search/album",
             [AppSettingKeys.ClementineExePath] = ClementineExePath,
             [AppSettingKeys.ClementineMatchThreshold] = "0.75",
             [AppSettingKeys.RecommendationMinTracks] = "10",
