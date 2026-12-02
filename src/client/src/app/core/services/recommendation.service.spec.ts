@@ -2,7 +2,7 @@ import { TestBed } from '@angular/core/testing';
 import { provideZonelessChangeDetection } from '@angular/core';
 import { provideHttpClient } from '@angular/common/http';
 import { provideHttpClientTesting, HttpTestingController } from '@angular/common/http/testing';
-import { RecommendationService, RecommendationResponse } from './recommendation.service';
+import { RecommendationService, RecommendationResponse, ActiveTrack } from './recommendation.service';
 import { RETRY_ON_502 } from '../interceptors/retry-502.interceptor';
 
 const EMPTY_RESPONSE: RecommendationResponse = {
@@ -12,6 +12,7 @@ const EMPTY_RESPONSE: RecommendationResponse = {
   providerUsed: 'gemini',
   usedFallback: false,
   aiReplyEventId: 0,
+  mode: 'recommend',
 };
 
 describe('RecommendationService', () => {
@@ -74,6 +75,8 @@ describe('RecommendationService', () => {
         locationContext: null,
         weatherContext: null,
         promptSetName: null,
+        mode: 'recommend',
+        activeTracks: null,
       });
       expect(Object.keys(req.request.body)).toEqual([
         'prompt',
@@ -82,6 +85,8 @@ describe('RecommendationService', () => {
         'locationContext',
         'weatherContext',
         'promptSetName',
+        'mode',
+        'activeTracks',
       ]);
       req.flush(EMPTY_RESPONSE);
     });
@@ -99,6 +104,8 @@ describe('RecommendationService', () => {
         locationContext: 'Oslo, Norway',
         weatherContext: 'Light snow',
         promptSetName: 'Late Night',
+        mode: 'recommend',
+        activeTracks: null,
       });
       req.flush(EMPTY_RESPONSE);
     });
@@ -166,6 +173,88 @@ describe('RecommendationService', () => {
     });
   });
 
+  describe('chat mode and active tracks (Epic #66 FR-1)', () => {
+    const TRACKS: ActiveTrack[] = [
+      { title: 'So What', artist: 'Miles Davis', album: 'Kind of Blue' },
+      { title: 'Naima', artist: 'John Coltrane', album: null },
+    ];
+
+    it("defaults to mode 'recommend' with activeTracks null and RETRY_ON_502 true", () => {
+      service.getRecommendations('jazz').subscribe();
+
+      const req = httpMock.expectOne('/api/recommendations');
+      expect(req.request.body.mode).toBe('recommend');
+      expect(req.request.body.activeTracks).toBeNull();
+      expect(req.request.context.get(RETRY_ON_502)).toBe(true);
+      req.flush(EMPTY_RESPONSE);
+    });
+
+    it("sends mode 'discuss' with the exact activeTracks array", () => {
+      service
+        .getRecommendations('why this one?', 'gemini', 'normal', null, null, 'Default', 'discuss', TRACKS)
+        .subscribe();
+
+      const req = httpMock.expectOne('/api/recommendations');
+      expect(req.request.body.mode).toBe('discuss');
+      expect(req.request.body.activeTracks).toEqual(TRACKS);
+      expect(req.request.body.activeTracks).toBe(TRACKS);
+      expect(req.request.context.get(RETRY_ON_502)).toBe(true);
+      req.flush({ ...EMPTY_RESPONSE, mode: 'discuss' });
+    });
+
+    it('coalesces an explicit null activeTracks to null', () => {
+      service
+        .getRecommendations('jazz', 'gemini', 'normal', null, null, null, 'discuss', null)
+        .subscribe();
+
+      const req = httpMock.expectOne('/api/recommendations');
+      expect(req.request.body.mode).toBe('discuss');
+      expect(req.request.body.activeTracks).toBeNull();
+      req.flush(EMPTY_RESPONSE);
+    });
+
+    it('coalesces an explicit undefined activeTracks to null', () => {
+      service
+        .getRecommendations('jazz', 'gemini', 'normal', null, null, null, 'discuss', undefined)
+        .subscribe();
+
+      const req = httpMock.expectOne('/api/recommendations');
+      expect(req.request.body.activeTracks).toBeNull();
+      req.flush(EMPTY_RESPONSE);
+    });
+
+    it("defaults mode to 'recommend' when undefined is passed explicitly", () => {
+      service
+        .getRecommendations('jazz', 'gemini', 'normal', null, null, null, undefined, TRACKS)
+        .subscribe();
+
+      const req = httpMock.expectOne('/api/recommendations');
+      expect(req.request.body.mode).toBe('recommend');
+      expect(req.request.body.activeTracks).toEqual(TRACKS);
+      req.flush(EMPTY_RESPONSE);
+    });
+
+    it('preserves an empty activeTracks array (?? only coalesces null/undefined)', () => {
+      service
+        .getRecommendations('jazz', 'gemini', 'normal', null, null, null, 'discuss', [])
+        .subscribe();
+
+      const req = httpMock.expectOne('/api/recommendations');
+      expect(req.request.body.activeTracks).toEqual([]);
+      req.flush(EMPTY_RESPONSE);
+    });
+
+    it('surfaces the response mode from the API', () => {
+      let result: RecommendationResponse | undefined;
+      service
+        .getRecommendations('jazz', 'gemini', 'normal', null, null, null, 'discuss', TRACKS)
+        .subscribe(r => (result = r));
+      httpMock.expectOne('/api/recommendations').flush({ ...EMPTY_RESPONSE, mode: 'discuss' });
+
+      expect(result?.mode).toBe('discuss');
+    });
+  });
+
   describe('response', () => {
     it('returns narrative and suggestions from the API', () => {
       const mockResponse: RecommendationResponse = {
@@ -177,6 +266,7 @@ describe('RecommendationService', () => {
         providerUsed: 'gemini',
         usedFallback: false,
         aiReplyEventId: 5,
+        mode: 'discuss',
       };
 
       let result: RecommendationResponse | undefined;

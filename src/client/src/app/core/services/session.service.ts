@@ -2,6 +2,7 @@ import { Injectable } from '@angular/core';
 import { HttpClient } from '@angular/common/http';
 import { Observable } from 'rxjs';
 import { TrackSuggestion } from './recommendation.service';
+import { ChatMode } from '../models/chat-mode';
 
 export interface MemoryStatus {
   used: number;
@@ -24,6 +25,7 @@ export interface HistoryTurn {
   eventId: number;
   hasSuggestions: boolean;
   mood: string | null;
+  mode: ChatMode;
 }
 
 export interface SessionHistoryResponse {

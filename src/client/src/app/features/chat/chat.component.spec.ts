@@ -52,16 +52,17 @@ function reco(overrides: Partial<RecommendationResponse> = {}): RecommendationRe
     providerUsed: 'gemini',
     usedFallback: false,
     aiReplyEventId: 10,
+    mode: 'recommend',
     ...overrides,
   };
 }
 
 const POPULATED_HISTORY: SessionHistoryResponse = {
   turns: [
-    { role: 'user', text: 'some jazz', timestamp: '2026-11-01T10:00:00.000Z', eventId: 1, hasSuggestions: false, mood: null },
-    { role: 'model', text: 'Here is jazz', timestamp: '2026-11-01T10:00:05.000Z', eventId: 2, hasSuggestions: true, mood: null },
-    { role: 'user', text: 'darker', timestamp: '2026-11-01T10:01:00.000Z', eventId: 3, hasSuggestions: false, mood: 'noir' },
-    { role: 'model', text: 'Darker jazz', timestamp: '2026-11-01T10:01:05.000Z', eventId: 4, hasSuggestions: true, mood: null },
+    { role: 'user', text: 'some jazz', timestamp: '2026-11-01T10:00:00.000Z', eventId: 1, hasSuggestions: false, mood: null, mode: 'recommend' },
+    { role: 'model', text: 'Here is jazz', timestamp: '2026-11-01T10:00:05.000Z', eventId: 2, hasSuggestions: true, mood: null, mode: 'recommend' },
+    { role: 'user', text: 'darker', timestamp: '2026-11-01T10:01:00.000Z', eventId: 3, hasSuggestions: false, mood: 'noir', mode: 'recommend' },
+    { role: 'model', text: 'Darker jazz', timestamp: '2026-11-01T10:01:05.000Z', eventId: 4, hasSuggestions: true, mood: null, mode: 'recommend' },
   ],
   activeReplyId: 4,
 };
