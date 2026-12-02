@@ -356,6 +356,26 @@ public sealed class DeezerAlbumArtGatewayTests
     }
 
     [Fact]
+    public async Task CallerCancellation_DuringAlbumLookup_SkipsTitleFallback_AndCachesNothing()
+    {
+        using var cts = new CancellationTokenSource();
+        _handler.On(AlbumQuery, ct =>
+        {
+            cts.Cancel();
+            ct.ThrowIfCancellationRequested();
+            throw new InvalidOperationException("unreachable");
+        });
+        _handler.OnJson(TitleQuery, Cover("https://img/title.jpg"));
+
+        var act = () => CreateSut().GetAlbumArtUrlsAsync([KindOfBlue], cts.Token);
+
+        await act.Should().ThrowAsync<OperationCanceledException>();
+        _handler.Queries.Should().Equal(AlbumQuery);
+        _cache.TryGet(KindOfBlue, out _).Should().BeFalse();
+        Warnings.Should().BeEmpty();
+    }
+
+    [Fact]
     public async Task CallerCancellation_AfterNonCancellationFailure_CachesNothing()
     {
         using var cts = new CancellationTokenSource();
