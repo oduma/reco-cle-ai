@@ -163,7 +163,7 @@ internal static class DbProbe
 
 public sealed class CompositionRootTests : IAsyncLifetime
 {
-    private const int ExpectedMigrationCount = 8;
+    private const int ExpectedMigrationCount = 9;
 
     private readonly CompositionRootFactory _factory = new();
     private readonly string? _trackedRepoDb = FindTrackedRepoDb();
@@ -352,7 +352,7 @@ public sealed class CompositionRootSeedingTests : IDisposable
         }
 
         (await DbProbe.SettingAsync(_dbPath, AppSettingKeys.GeminiModel)).Should().Be("user-chosen-model");
-        Convert.ToInt32(await DbProbe.ScalarAsync(_dbPath, "SELECT COUNT(*) FROM __EFMigrationsHistory;")).Should().Be(8);
+        Convert.ToInt32(await DbProbe.ScalarAsync(_dbPath, "SELECT COUNT(*) FROM __EFMigrationsHistory;")).Should().Be(9);
         (await DbProbe.ScalarAsync(_dbPath, "SELECT value FROM app_setting_defaults WHERE key = $key;",
             ("$key", AppSettingKeys.GeminiModel))).Should().Be(SettingDefaults.All[AppSettingKeys.GeminiModel]);
     }
