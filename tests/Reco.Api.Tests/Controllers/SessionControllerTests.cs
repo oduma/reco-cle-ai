@@ -97,7 +97,7 @@ public class SessionControllerTests
     // ── history ──────────────────────────────────────────────────────────────
 
     [Fact]
-    public async Task GetHistory_Returns200_MappingRolesMoodsAndActiveReply()
+    public async Task GetHistory_Returns200_MappingRolesMoodsModesAndActiveReply()
     {
         var t1 = new DateTimeOffset(2026, 11, 30, 10, 0, 0, TimeSpan.Zero);
         var t2 = t1.AddSeconds(5);
@@ -106,7 +106,8 @@ public class SessionControllerTests
             [
                 SessionHistoryTurn.Create(1, SessionEventType.UserChat, "jazz", t1, false, Mood.Poetic),
                 SessionHistoryTurn.Create(2, SessionEventType.AiReply, "Here is jazz", t2, true, null),
-                SessionHistoryTurn.Create(3, SessionEventType.UserChat, "more", t3, false, null),
+                SessionHistoryTurn.Create(3, SessionEventType.UserChat, "more", t3, false, null, ChatMode.Discuss),
+                SessionHistoryTurn.Create(4, SessionEventType.AiReply, "Let's talk", t3.AddSeconds(2), false, null, ChatMode.Discuss),
             ],
             2));
 
@@ -114,9 +115,10 @@ public class SessionControllerTests
 
         Json(result.Result.Should().BeOfType<OkObjectResult>().Subject.Value).Should().Be(Json(new SessionHistoryResponse(
             [
-                new HistoryTurnDto("user", "jazz", t1, 1, false, "poetic"),
-                new HistoryTurnDto("model", "Here is jazz", t2, 2, true, null),
-                new HistoryTurnDto("user", "more", t3, 3, false, null),
+                new HistoryTurnDto("user", "jazz", t1, 1, false, "poetic", "recommend"),
+                new HistoryTurnDto("model", "Here is jazz", t2, 2, true, null, "recommend"),
+                new HistoryTurnDto("user", "more", t3, 3, false, null, "discuss"),
+                new HistoryTurnDto("model", "Let's talk", t3.AddSeconds(2), 4, false, null, "discuss"),
             ],
             2)));
     }

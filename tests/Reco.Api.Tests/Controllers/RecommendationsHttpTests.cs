@@ -3,6 +3,8 @@
 // 429 / 502 / 500 that never echo provider payloads or secrets.
 
 using System.Net;
+using System.Text.Json;
+using Microsoft.EntityFrameworkCore;
 using NSubstitute.ExceptionExtensions;
 using Reco.Application.LibraryIntegration.Exceptions;
 using Reco.Application.LibraryIntegration.Models;
@@ -42,12 +44,14 @@ public sealed class RecommendationsHttpTests : HttpTestBase
 
         response.StatusCode.Should().Be(HttpStatusCode.OK);
         var json = await ReadJsonAsync(response);
-        PropertyNames(json).Should().Equal("narrative", "suggestions", "message", "providerUsed", "usedFallback", "aiReplyEventId");
+        PropertyNames(json).Should().Equal(
+            "narrative", "suggestions", "message", "providerUsed", "usedFallback", "aiReplyEventId", "mode");
         json.GetProperty("narrative").GetString().Should().Be("Two tracks for a rainy night.");
         json.GetProperty("message").ValueKind.Should().Be(System.Text.Json.JsonValueKind.Null);
         json.GetProperty("providerUsed").GetString().Should().Be("gemini");
         json.GetProperty("usedFallback").GetBoolean().Should().BeFalse();
         json.GetProperty("aiReplyEventId").GetInt32().Should().BePositive();
+        json.GetProperty("mode").GetString().Should().Be("recommend");
 
         var tracks = json.GetProperty("suggestions").EnumerateArray().ToList();
         tracks.Should().HaveCount(2);
@@ -140,5 +144,104 @@ public sealed class RecommendationsHttpTests : HttpTestBase
         body.Should().NotContain("AIzaSyLEAKED")
             .And.NotContain(ReasonicApiFactory.GeminiApiKey)
             .And.NotContain(ReasonicApiFactory.LastFmApiKey);
+    }
+
+    // ── Chat mode (Epic #65 FR-7, AC-6, AC-10) ────────────────────────────────
+
+    private Task<HttpResponseMessage> PostModeAsync(string mode, string? provider = null, object? activeTracks = null) =>
+        PostJsonAsync(Url, new { prompt = "tell me about these", provider, mode, activeTracks });
+
+    private string? LastGeminiPrompt() => Factory.Gemini.ReceivedCalls()
+        .Where(c => c.GetMethodInfo().Name == nameof(Factory.Gemini.GetRecommendationAsync))
+        .Select(c => (string?)c.GetArguments()[0])
+        .LastOrDefault();
+
+    private Task<int> SessionEventCountAsync() => Factory.QueryAsync(db => db.SessionEvents.AsNoTracking().CountAsync());
+
+    [Fact]
+    public async Task Post_Discuss_Returns200_WithNoSuggestionsNoMessageAndModeDiscuss_EvenWhenTheLlmReturnsTracks()
+    {
+        GeminiReturns(Answer());
+
+        var response = await PostModeAsync("discuss");
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var json = await ReadJsonAsync(response);
+        json.GetProperty("suggestions").GetArrayLength().Should().Be(0);
+        json.GetProperty("message").ValueKind.Should().Be(JsonValueKind.Null);
+        json.GetProperty("mode").GetString().Should().Be("discuss");
+        json.GetProperty("narrative").GetString().Should().Be("Two tracks for a rainy night.");
+        json.GetProperty("providerUsed").GetString().Should().Be("gemini");
+        json.GetProperty("aiReplyEventId").GetInt32().Should().BePositive();
+    }
+
+    [Fact]
+    public async Task Post_InvalidMode_Returns400WithTheDomainError_CallsNoLlm_AndWritesNoSessionEvents()
+    {
+        GeminiReturns(Answer());
+        var before = await SessionEventCountAsync();
+
+        var response = await PostModeAsync("invalid");
+
+        (await ShouldBeErrorAsync(response, HttpStatusCode.BadRequest)).Should().Be("Unknown chat mode 'invalid'.");
+        Factory.Gemini.ReceivedCalls().Should().BeEmpty();
+        Factory.Ollama.ReceivedCalls().Should().BeEmpty();
+        before.Should().Be(0);
+        (await SessionEventCountAsync()).Should().Be(0);
+    }
+
+    [Fact]
+    public async Task Post_DiscussOnInnerWhisper_TransientOllamaFailure_FallsBackToGemini()
+    {
+        Factory.Ollama.GetRecommendationAsync(default!, default!, default, default, default)
+            .ThrowsAsyncForAnyArgs(new LlmProviderException("Ollama", "Ollama request failed.", null, true));
+        GeminiReturns(Answer());
+
+        var json = await ReadJsonAsync(await PostModeAsync("discuss", "inner-whisper"));
+
+        json.GetProperty("providerUsed").GetString().Should().Be("gemini");
+        json.GetProperty("usedFallback").GetBoolean().Should().BeTrue();
+        json.GetProperty("mode").GetString().Should().Be("discuss");
+        json.GetProperty("suggestions").GetArrayLength().Should().Be(0);
+    }
+
+    [Theory]
+    [InlineData("inner-whisper")]
+    [InlineData("inner-shout")]
+    public async Task Post_DiscussOnALocalVoice_IsAnsweredByOllama(string provider)
+    {
+        Factory.Ollama.GetRecommendationAsync(default!, default!, default, default, default).ReturnsForAnyArgs(Answer());
+
+        var json = await ReadJsonAsync(await PostModeAsync("discuss", provider));
+
+        json.GetProperty("providerUsed").GetString().Should().Be(provider);
+        json.GetProperty("usedFallback").GetBoolean().Should().BeFalse();
+        json.GetProperty("mode").GetString().Should().Be("discuss");
+        Factory.Gemini.ReceivedCalls().Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Post_DiscussWithoutStoredSuggestions_PutsTheCappedClientActiveTracksInThePrompt()
+    {
+        GeminiReturns(Answer());
+        var longTitle = new string('x', 300);
+        object[] activeTracks =
+        [
+            new { title = "Nightcall", artist = "Kavinsky", album = "OutRun" },
+            new { title = " ", artist = "Skipped Artist" },
+            new { title = longTitle, artist = "Long" },
+            .. Enumerable.Range(0, 60).Select(i => new { title = $"Filler {i:00}", artist = "Filler" }),
+        ];
+
+        var response = await PostModeAsync("discuss", activeTracks: activeTracks);
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var prompt = LastGeminiPrompt();
+        prompt.Should().Contain("Kavinsky — Nightcall (OutRun)")
+            .And.Contain("Long — " + new string('x', 200))
+            .And.NotContain(new string('x', 201))
+            .And.NotContain("Skipped Artist")
+            .And.Contain("Filler — Filler 47")
+            .And.NotContain("Filler 48");
     }
 }

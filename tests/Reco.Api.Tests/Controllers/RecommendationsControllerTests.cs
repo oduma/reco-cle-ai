@@ -8,6 +8,7 @@ using Reco.Api.DTOs;
 using Reco.Application.LibraryIntegration.Exceptions;
 using Reco.Application.Recommendations.Commands;
 using Reco.Application.Recommendations.Models;
+using Reco.Domain.Common;
 using Reco.Domain.Recommendations;
 
 namespace Reco.Api.Tests.Controllers;
@@ -72,7 +73,8 @@ public class RecommendationsControllerTests
             "Your local library is currently unavailable. Showing all tracks as discovery suggestions.",
             "gemini",
             true,
-            42)));
+            42,
+            "recommend")));
     }
 
     [Fact]
@@ -84,7 +86,7 @@ public class RecommendationsControllerTests
         var actionResult = await _sut.Post(CreateRequest(), _ct);
 
         Json(actionResult.Result.Should().BeOfType<OkObjectResult>().Subject.Value)
-            .Should().Be(Json(new RecommendationResponse("ok", [], null, "inner-shout", false, 7)));
+            .Should().Be(Json(new RecommendationResponse("ok", [], null, "inner-shout", false, 7, "recommend")));
         await _sender.Received(1).Send(
             new GetRecommendationsCommand(
                 "moody synthwave for a rainy night", "inner-shout", "noir", "Night drive", "Lisbon, Portugal", "Light rain"),
@@ -156,5 +158,135 @@ public class RecommendationsControllerTests
         var act = () => _sut.Post(CreateRequest(), _ct);
 
         await act.Should().ThrowExactlyAsync<TaskCanceledException>();
+    }
+
+    // ── Chat mode and active tracks (Epic #65 FR-7, AC-10) ─────────────────
+
+    private async Task<GetRecommendationsCommand> PostAndCaptureAsync(RecommendationRequest request)
+    {
+        GetRecommendationsCommand? captured = null;
+        _sender.Send(Arg.Do<GetRecommendationsCommand>(c => captured = c), _ct)
+            .Returns(new GetRecommendationsResult("ok", [], null, ProviderPreference.Gemini, false, 3, ChatMode.Recommend));
+
+        await _sut.Post(request, _ct);
+
+        captured.Should().NotBeNull();
+        return captured!;
+    }
+
+    private static RecommendationRequest DiscussRequest(IReadOnlyList<ActiveTrackDto>? activeTracks) =>
+        new("what do you think of these?", null, null, null, null, null, "discuss", activeTracks);
+
+    [Fact]
+    public async Task Post_ForwardsModeAndMapsValidActiveTracks_SkippingNullBlankAndPartialItems()
+    {
+        var command = await PostAndCaptureAsync(DiscussRequest(
+        [
+            new ActiveTrackDto(" Nightcall ", " Kavinsky ", " OutRun "),
+            null!,
+            new ActiveTrackDto(null, "Gunship", "Gunship"),
+            new ActiveTrackDto("   ", "Gunship", null),
+            new ActiveTrackDto("Tech Noir", null, null),
+            new ActiveTrackDto("Tech Noir", " ", "Gunship"),
+            new ActiveTrackDto("Turbo Killer", "Carpenter Brut", "   "),
+            new ActiveTrackDto("Resonance", "HOME", null),
+        ]));
+
+        command.Mode.Should().Be("discuss");
+        command.Prompt.Should().Be("what do you think of these?");
+        command.ActiveTracks.Should().Equal(
+            TrackIdentity.Create("Nightcall", "Kavinsky", "OutRun"),
+            TrackIdentity.Create("Turbo Killer", "Carpenter Brut"),
+            TrackIdentity.Create("Resonance", "HOME"));
+        command.ActiveTracks![1].Album.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task Post_NullActiveTracks_ForwardsNull()
+    {
+        var command = await PostAndCaptureAsync(DiscussRequest(null));
+
+        command.ActiveTracks.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task Post_EmptyActiveTracks_ForwardsNull()
+    {
+        var command = await PostAndCaptureAsync(DiscussRequest([]));
+
+        command.ActiveTracks.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task Post_OnlyInvalidActiveTracks_ForwardsNull()
+    {
+        var command = await PostAndCaptureAsync(DiscussRequest([null!, new ActiveTrackDto("", "", "")]));
+
+        command.ActiveTracks.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task Post_MoreThan50ValidActiveTracks_KeepsTheFirst50Valid()
+    {
+        List<ActiveTrackDto> items = [new ActiveTrackDto(" ", "skipped", null)];
+        items.AddRange(Enumerable.Range(0, 60).Select(i => new ActiveTrackDto($"Track {i:00}", "Artist", null)));
+
+        var command = await PostAndCaptureAsync(DiscussRequest(items));
+
+        command.ActiveTracks.Should().HaveCount(50);
+        command.ActiveTracks!.Select(t => t.Title).Should()
+            .Equal(Enumerable.Range(0, 50).Select(i => $"Track {i:00}"));
+    }
+
+    [Fact]
+    public async Task Post_Exactly50ValidActiveTracks_KeepsAll()
+    {
+        var items = Enumerable.Range(0, 50).Select(i => new ActiveTrackDto($"Track {i:00}", "Artist", null)).ToList();
+
+        var command = await PostAndCaptureAsync(DiscussRequest(items));
+
+        command.ActiveTracks.Should().HaveCount(50);
+    }
+
+    [Fact]
+    public async Task Post_ActiveTrackFieldsLongerThan200Characters_AreTrimmedThenTruncatedTo200()
+    {
+        var exact = new string('e', 200);
+        var command = await PostAndCaptureAsync(DiscussRequest(
+        [
+            new ActiveTrackDto("  " + new string('t', 300) + "  ", new string('a', 201), " " + new string('b', 250)),
+            new ActiveTrackDto("  " + exact + "  ", exact, exact),
+        ]));
+
+        command.ActiveTracks![0].Title.Should().Be(new string('t', 200));
+        command.ActiveTracks[0].Artist.Should().Be(new string('a', 200));
+        command.ActiveTracks[0].Album.Should().Be(new string('b', 200));
+        command.ActiveTracks[1].Should().Be(TrackIdentity.Create(exact, exact, exact));
+    }
+
+    [Fact]
+    public async Task Post_DiscussResult_ResponseCarriesTheResolvedMode()
+    {
+        _sender.Send(Arg.Any<GetRecommendationsCommand>(), _ct)
+            .Returns(new GetRecommendationsResult("Let's talk.", [], null, ProviderPreference.Gemini, true, 9, ChatMode.Discuss));
+
+        var actionResult = await _sut.Post(DiscussRequest(null), _ct);
+
+        Json(actionResult.Result.Should().BeOfType<OkObjectResult>().Subject.Value)
+            .Should().Be(Json(new RecommendationResponse("Let's talk.", [], null, "gemini", true, 9, "discuss")));
+    }
+
+    [Fact]
+    public async Task Post_DomainException_Returns400WithTheDomainMessage_AndLogsNoError()
+    {
+        SenderThrows(new DomainException("Unknown chat mode 'invalid'."));
+
+        var actionResult = await _sut.Post(
+            new RecommendationRequest("x", null, null, null, null, null, "invalid"), _ct);
+
+        var badRequest = actionResult.Result.Should().BeOfType<BadRequestObjectResult>().Subject;
+        badRequest.StatusCode.Should().Be(400);
+        Json(badRequest.Value).Should().Be(Json(new { error = "Unknown chat mode 'invalid'." }));
+        LoggedAt(LogLevel.Error).Should().Be(0);
     }
 }

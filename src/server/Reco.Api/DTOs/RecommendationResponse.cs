@@ -6,5 +6,6 @@ public record RecommendationResponse(
     string? Message,
     string ProviderUsed,
     bool UsedFallback,
-    int AiReplyEventId
+    int AiReplyEventId,
+    string Mode
 );

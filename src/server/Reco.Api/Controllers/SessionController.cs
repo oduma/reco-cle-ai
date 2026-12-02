@@ -97,5 +97,6 @@ public class SessionController(ISender sender, ILogger<SessionController> logger
         turn.Timestamp,
         turn.EventId,
         turn.HasSuggestions,
-        turn.Mood?.Name);
+        turn.Mood?.Name,
+        turn.Mode.Value);
 }
