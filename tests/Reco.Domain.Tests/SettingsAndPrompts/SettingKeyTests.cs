@@ -48,6 +48,7 @@ public class SettingKeyTests
     [Theory]
     [InlineData("GEMINI_MODEL")]
     [InlineData("LASTFM_BASE_URL")]
+    [InlineData("DEEZER_BASE_URL")]
     [InlineData("CLEMENTINE_DB_PATH")]
     [InlineData("AVOIDED_ARTISTS")]
     public void IsSecret_OtherKeys_AreNotSecret(string value)

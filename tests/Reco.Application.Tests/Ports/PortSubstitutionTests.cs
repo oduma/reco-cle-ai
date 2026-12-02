@@ -147,6 +147,17 @@ public class PortSubstitutionTests
     }
 
     [Fact]
+    public async Task IAlbumArtGateway_CanBeSubstituted()
+    {
+        IReadOnlyList<TrackIdentity> tracks = [Track, TrackIdentity.Create("Angel", "Massive Attack")];
+        IReadOnlyList<string?> urls = ["https://img/teardrop.png", null];
+        var gateway = Substitute.For<IAlbumArtGateway>();
+        gateway.GetAlbumArtUrlsAsync(tracks, Arg.Any<CancellationToken>()).Returns(urls);
+
+        (await gateway.GetAlbumArtUrlsAsync(tracks)).Should().Equal("https://img/teardrop.png", null);
+    }
+
+    [Fact]
     public async Task IClementineLibraryGateway_CanBeSubstituted()
     {
         IReadOnlyList<LocalTrackRecord> inventory = [LocalTrackRecord.Create(Track, "/music/teardrop.mp3", 330)];

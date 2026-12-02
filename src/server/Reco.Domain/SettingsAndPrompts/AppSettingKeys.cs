@@ -25,6 +25,9 @@ public static class AppSettingKeys
     /// <summary>Last.fm API base URL.</summary>
     public const string LastFmBaseUrl = "LASTFM_BASE_URL";
 
+    /// <summary>Deezer album-search API base URL used for album art.</summary>
+    public const string DeezerBaseUrl = "DEEZER_BASE_URL";
+
     /// <summary>Clementine executable path.</summary>
     public const string ClementineExePath = "CLEMENTINE_EXE_PATH";
 

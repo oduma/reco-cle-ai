@@ -22,6 +22,7 @@ namespace Reco.Domain.Tests.SettingsAndPrompts;
 //       public const string SessionMemorySize                    = "SESSION_MEMORY_SIZE";
 //       public const string SessionDefaultTrackDurationSeconds   = "SESSION_DEFAULT_TRACK_DURATION_SECONDS";
 //       public const string AutoSwitchToDiscussAfterRecommendations = "AUTO_SWITCH_TO_DISCUSS_AFTER_RECOMMENDATIONS"; // Epic #65 FR-3
+//       public const string DeezerBaseUrl                        = "DEEZER_BASE_URL";  // Epic #83 FR-1
 //       // Prompt keys (legacy AiPromptDefaults.*Key)
 //       public const string RecommendationInstruction            = "RECOMMENDATION_INSTRUCTION";
 //       public const string DiarySystemInstruction               = "DIARY_SYSTEM_INSTRUCTION";
@@ -61,6 +62,7 @@ public class AppSettingKeysTests
     [InlineData(AppSettingKeys.SessionMemorySize, "SESSION_MEMORY_SIZE")]
     [InlineData(AppSettingKeys.SessionDefaultTrackDurationSeconds, "SESSION_DEFAULT_TRACK_DURATION_SECONDS")]
     [InlineData(AppSettingKeys.AutoSwitchToDiscussAfterRecommendations, "AUTO_SWITCH_TO_DISCUSS_AFTER_RECOMMENDATIONS")]
+    [InlineData(AppSettingKeys.DeezerBaseUrl, "DEEZER_BASE_URL")]
     [InlineData(AppSettingKeys.RecommendationInstruction, "RECOMMENDATION_INSTRUCTION")]
     [InlineData(AppSettingKeys.DiarySystemInstruction, "DIARY_SYSTEM_INSTRUCTION")]
     [InlineData(AppSettingKeys.SessionMemoryInstruction, "SESSION_MEMORY_INSTRUCTION")]
@@ -95,6 +97,12 @@ public class AppSettingKeysTests
     public void AutoSwitchToDiscussAfterRecommendations_IsNotSecret()
     {
         SettingKey.Create(AppSettingKeys.AutoSwitchToDiscussAfterRecommendations).IsSecret.Should().BeFalse();
+    }
+
+    [Fact]
+    public void DeezerBaseUrl_IsNotSecret()
+    {
+        SettingKey.Create(AppSettingKeys.DeezerBaseUrl).IsSecret.Should().BeFalse();
     }
 
     [Fact]

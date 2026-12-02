@@ -13,6 +13,7 @@ namespace Reco.Domain.Tests.SettingsAndPrompts;
 //
 //       // The 14 non-secret, non-prompt defaults copied VERBATIM from legacy AppSettingDefaults.All,
 //       // plus AUTO_SWITCH_TO_DISCUSS_AFTER_RECOMMENDATIONS = "false" (Epic #65 FR-3),
+//       // plus DEEZER_BASE_URL = "https://api.deezer.com/search/album" (Epic #83 FR-1),
 //       // keyed by AppSettingKeys, StringComparer.OrdinalIgnoreCase. No secret keys, no prompt keys.
 //       public static IReadOnlyDictionary<string, string> All { get; }
 //   }
@@ -41,7 +42,26 @@ public class SettingDefaultsTests
             ["SESSION_MEMORY_SIZE"] = "25",
             ["SESSION_DEFAULT_TRACK_DURATION_SECONDS"] = "210",
             ["AUTO_SWITCH_TO_DISCUSS_AFTER_RECOMMENDATIONS"] = "false",
+            ["DEEZER_BASE_URL"] = "https://api.deezer.com/search/album",
         });
+    }
+
+    [Fact]
+    public void All_HasSixteenEntries()
+    {
+        SettingDefaults.All.Should().HaveCount(16);
+    }
+
+    [Fact]
+    public void DeezerBaseUrl_DefaultsToDeezerAlbumSearchEndpoint()
+    {
+        SettingDefaults.All[AppSettingKeys.DeezerBaseUrl].Should().Be("https://api.deezer.com/search/album");
+    }
+
+    [Fact]
+    public void DeezerBaseUrl_LookupIsCaseInsensitive()
+    {
+        SettingDefaults.All["deezer_base_url"].Should().Be("https://api.deezer.com/search/album");
     }
 
     [Fact]
