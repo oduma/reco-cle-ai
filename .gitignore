@@ -1,4 +1,7 @@
 # Recommended additions for local secrets and Claude local settings
+.depviz/state.db
+.depviz/cache/
+.depviz/sync/
 .env
 .env.local
 .env.*.local
@@ -8,7 +11,6 @@ deploy
 linux/dist
 windows/dist
 z-ai-comm
-.depviz
 
 # Optional local secret note files (avoid committing provider credentials)
 **/token.txt
