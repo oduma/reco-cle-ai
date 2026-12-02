@@ -50,10 +50,9 @@ export const SETTINGS_GROUPS: SettingsGroup[] = [
     ],
   },
   {
-    title: 'Last.fm (Album art)',
+    title: 'Deezer (Album art)',
     fields: [
-      { key: 'LASTFM_API_KEY',  label: 'API Key',  type: 'password', placeholder: 'Last.fm read API key', isSecret: true },
-      { key: 'LASTFM_BASE_URL', label: 'Base URL', type: 'text' },
+      { key: 'DEEZER_BASE_URL', label: 'Base URL', type: 'text' },
     ],
   },
   {
