@@ -513,6 +513,30 @@ describe('SettingsModalComponent', () => {
       reqs[0].flush(null, { status: 204, statusText: 'No Content' });
     });
 
+    it('submitting the settings form is prevented', async () => {
+      await init();
+      const form = host().querySelector('form.settings-form') as HTMLFormElement;
+      const evt = new Event('submit', { cancelable: true });
+      form.dispatchEvent(evt);
+      expect(evt.defaultPrevented).toBe(true);
+    });
+
+    it('clicking the dialog Cancel button closes with false', async () => {
+      await init();
+      const buttons = Array.from(host().querySelectorAll('.settings-actions button')) as HTMLButtonElement[];
+      buttons[0].click();
+      expect(closeSpy).toHaveBeenCalledWith(false);
+    });
+
+    it('clicking the dialog Save button sends the PUT and closes with true', async () => {
+      await init();
+      const buttons = Array.from(host().querySelectorAll('.settings-actions button')) as HTMLButtonElement[];
+      buttons[1].click();
+      savePut().flush(null, { status: 204, statusText: 'No Content' });
+      await fixture.whenStable();
+      expect(closeSpy).toHaveBeenCalledWith(true);
+    });
+
     it('serializes environmental context toggles', async () => {
       await init();
       c.useWeather.set(true);
@@ -521,6 +545,208 @@ describe('SettingsModalComponent', () => {
       expect(req.request.body.settings['USE_USER_LOCATION']).toBe('false');
       expect(req.request.body.settings['USE_CURRENT_WEATHER']).toBe('true');
       req.flush(null, { status: 204, statusText: 'No Content' });
+    });
+  });
+
+  // ── Deezer (Album art) rubric (Epic #84 / Sub-Issue #91: FR-1, FR-2, AC-1..AC-3) ──
+
+  describe('Deezer (Album art) settings group', () => {
+    const DEEZER_KEY = 'DEEZER_BASE_URL';
+    const DEEZER_TITLE = 'Deezer (Album art)';
+    const DEEZER_DEFAULT = 'https://api.deezer.com/search/album';
+    const LEGACY_KEYS = ['LASTFM_API_KEY', 'LASTFM_BASE_URL'];
+
+    function deezerSection(): Element | undefined {
+      return Array.from(host().querySelectorAll('section.settings-group'))
+        .find(s => s.querySelector('h3.settings-group-title')?.textContent?.trim() === DEEZER_TITLE);
+    }
+
+    // ── SETTINGS_GROUPS definition (AC-1) ──
+
+    describe('SETTINGS_GROUPS definition', () => {
+      it('has no Last.fm group and no LASTFM_* field', () => {
+        expect(SETTINGS_GROUPS.map(g => g.title)).not.toContain('Last.fm (Album art)');
+        const keys = SETTINGS_GROUPS.flatMap(g => g.fields).map(f => f.key);
+        for (const legacy of LEGACY_KEYS) expect(keys).not.toContain(legacy);
+      });
+
+      it('places the Deezer group between "Ollama (Inner Voices)" and "Clementine"', () => {
+        const titles = SETTINGS_GROUPS.map(g => g.title);
+        const ollama = titles.indexOf('Ollama (Inner Voices)');
+        expect(ollama).toBeGreaterThanOrEqual(0);
+        expect(titles[ollama + 1]).toBe(DEEZER_TITLE);
+        expect(titles[ollama + 2]).toBe('Clementine');
+        expect(titles.indexOf(DEEZER_TITLE)).toBe(2);
+      });
+
+      it('defines exactly one non-secret DEEZER_BASE_URL text field with no placeholder', () => {
+        const group = SETTINGS_GROUPS.find(g => g.title === DEEZER_TITLE);
+        expect(group).toEqual({
+          title: DEEZER_TITLE,
+          fields: [{ key: DEEZER_KEY, label: 'Base URL', type: 'text' }],
+        });
+        const field = group!.fields[0];
+        expect(field.isSecret).toBeUndefined();
+        expect(field.clearable).toBeUndefined();
+        expect(field.placeholder).toBeUndefined();
+      });
+
+      it('GEMINI_API_KEY is the only secret / password field', () => {
+        const fields = SETTINGS_GROUPS.flatMap(g => g.fields);
+        expect(fields.filter(f => f.isSecret).map(f => f.key)).toEqual(['GEMINI_API_KEY']);
+        expect(fields.filter(f => f.type === 'password').map(f => f.key)).toEqual(['GEMINI_API_KEY']);
+      });
+    });
+
+    // ── DOM rendering (AC-2) ──
+
+    describe('rendering', () => {
+      it('renders the Deezer heading with exactly one resettable field row', async () => {
+        await init(undefined, { [DEEZER_KEY]: DEEZER_DEFAULT });
+        const section = deezerSection();
+        expect(section).toBeTruthy();
+        expect(section!.querySelectorAll('.field-row').length).toBe(1);
+        expect(section!.querySelectorAll('.field-row.field-row--resettable').length).toBe(1);
+      });
+
+      it('renders a "Base URL" text input with the API default as placeholder and the hint', async () => {
+        await init(undefined, { [DEEZER_KEY]: DEEZER_DEFAULT });
+        const section = deezerSection()!;
+        expect(section.querySelector('mat-label')?.textContent?.trim()).toBe('Base URL');
+        const input = section.querySelector('input') as HTMLInputElement;
+        expect(input).toBeTruthy();
+        expect(input.type).toBe('text');
+        expect(input.getAttribute('placeholder')).toBe(DEEZER_DEFAULT);
+        expect(section.querySelector('mat-hint')?.textContent)
+          .toContain('Leave blank to use environment variable or default');
+      });
+
+      it('uses an empty placeholder when no default is returned', async () => {
+        await init(undefined, {});
+        const input = deezerSection()!.querySelector('input') as HTMLInputElement;
+        expect(input.getAttribute('placeholder') ?? '').toBe('');
+      });
+
+      it('has no reveal button and a restart_alt reset button with the right aria-label', async () => {
+        await init(undefined, { [DEEZER_KEY]: DEEZER_DEFAULT });
+        const section = deezerSection()!;
+        expect(section.querySelector('button[aria-label="Show value"]')).toBeNull();
+        expect(section.querySelector('button[aria-label="Hide value"]')).toBeNull();
+        const reset = section.querySelector('button.reset-field-btn');
+        expect(reset).toBeTruthy();
+        expect(reset!.textContent).toContain('restart_alt');
+        expect(reset!.getAttribute('aria-label')).toBe('Reset Base URL to default');
+      });
+
+      it('renders no Last.fm section', async () => {
+        await init();
+        const titles = Array.from(host().querySelectorAll('h3.settings-group-title'))
+          .map(h => h.textContent?.trim());
+        expect(titles).not.toContain('Last.fm (Album art)');
+        expect(host().textContent).not.toMatch(/last\.?fm/i);
+      });
+    });
+
+    // ── Init / legacy resilience / reset / save (AC-3) ──
+
+    describe('form behaviour', () => {
+      it('starts with an empty DEEZER_BASE_URL control and no LASTFM_* controls', () => {
+        fixture.detectChanges();
+        const before = c.form.get(DEEZER_KEY)?.value;
+        const hasLegacy = LEGACY_KEYS.map(k => c.form.contains(k));
+        flushInit();
+        expect(before).toBe('');
+        expect(hasLegacy).toEqual([false, false]);
+      });
+
+      it('pre-populates DEEZER_BASE_URL from GET /api/settings', async () => {
+        await init({ settings: [{ key: DEEZER_KEY, value: 'https://mirror.example/search/album' }] });
+        expect(c.form.get(DEEZER_KEY)?.value).toBe('https://mirror.example/search/album');
+      });
+
+      it('maps a null DEEZER_BASE_URL value to an empty string', async () => {
+        await init({ settings: [{ key: DEEZER_KEY, value: null }] });
+        expect(c.form.get(DEEZER_KEY)?.value).toBe('');
+      });
+
+      it('keeps DEEZER_BASE_URL empty when the key is absent', async () => {
+        await init({ settings: [] });
+        expect(c.form.get(DEEZER_KEY)?.value).toBe('');
+      });
+
+      it('ignores stale LASTFM_* entries in the GET response and never saves them', async () => {
+        await init({ settings: [
+          { key: 'LASTFM_API_KEY', value: 'stale-key' },
+          { key: 'LASTFM_BASE_URL', value: 'https://ws.example/2.0/' },
+          { key: DEEZER_KEY, value: 'https://mirror.example/search/album' },
+        ] });
+        for (const legacy of LEGACY_KEYS) expect(c.form.contains(legacy)).toBe(false);
+
+        c.save();
+        const req = savePut();
+        const body = req.request.body.settings as Record<string, string | null>;
+        for (const legacy of LEGACY_KEYS) expect(Object.keys(body)).not.toContain(legacy);
+        expect(body[DEEZER_KEY]).toBe('https://mirror.example/search/album');
+        req.flush(null, { status: 204, statusText: 'No Content' });
+      });
+
+      it('clicking the Deezer reset button restores the API default', async () => {
+        await init(
+          { settings: [{ key: DEEZER_KEY, value: 'https://mirror.example/search/album' }] },
+          { [DEEZER_KEY]: DEEZER_DEFAULT },
+        );
+        (deezerSection()!.querySelector('button.reset-field-btn') as HTMLButtonElement).click();
+        expect(c.form.get(DEEZER_KEY)?.value).toBe(DEEZER_DEFAULT);
+      });
+
+      it('resetField("DEEZER_BASE_URL") restores the API default', async () => {
+        await init(
+          { settings: [{ key: DEEZER_KEY, value: 'https://mirror.example/search/album' }] },
+          { [DEEZER_KEY]: DEEZER_DEFAULT },
+        );
+        c.resetField(DEEZER_KEY);
+        expect(c.form.get(DEEZER_KEY)?.value).toBe(DEEZER_DEFAULT);
+      });
+
+      it('resetField("DEEZER_BASE_URL") leaves the value unchanged when no default exists', async () => {
+        await init({ settings: [{ key: DEEZER_KEY, value: 'https://mirror.example/search/album' }] }, {});
+        c.resetField(DEEZER_KEY);
+        expect(c.form.get(DEEZER_KEY)?.value).toBe('https://mirror.example/search/album');
+      });
+
+      it('save() trims DEEZER_BASE_URL and sends no LASTFM_* keys', async () => {
+        await init();
+        c.form.get(DEEZER_KEY)?.setValue('  https://custom.deezer.local/search/album  ');
+        c.save();
+        const req = savePut();
+        const body = req.request.body.settings as Record<string, string | null>;
+        expect(Object.keys(body)).toContain(DEEZER_KEY);
+        expect(body[DEEZER_KEY]).toBe('https://custom.deezer.local/search/album');
+        expect(Object.keys(body).filter(k => k.startsWith('LASTFM_'))).toEqual([]);
+        req.flush(null, { status: 204, statusText: 'No Content' });
+      });
+
+      it('save() sends null for a blank DEEZER_BASE_URL', async () => {
+        await init({ settings: [{ key: DEEZER_KEY, value: 'https://mirror.example/search/album' }] });
+        c.form.get(DEEZER_KEY)?.setValue('');
+        c.save();
+        const req = savePut();
+        const body = req.request.body.settings as Record<string, string | null>;
+        expect(Object.keys(body)).toContain(DEEZER_KEY);
+        expect(body[DEEZER_KEY]).toBeNull();
+        req.flush(null, { status: 204, statusText: 'No Content' });
+      });
+
+      it('save() sends null for a whitespace-only DEEZER_BASE_URL', async () => {
+        await init();
+        c.form.get(DEEZER_KEY)?.setValue('   ');
+        c.save();
+        const req = savePut();
+        const body = req.request.body.settings as Record<string, string | null>;
+        expect(Object.keys(body)).toContain(DEEZER_KEY);
+        expect(body[DEEZER_KEY]).toBeNull();
+        req.flush(null, { status: 204, statusText: 'No Content' });
+      });
     });
   });
 
@@ -552,6 +778,73 @@ describe('SettingsModalComponent', () => {
       req.flush({ ...DEFAULT_SET, name: 'Renamed' });
       expect(c.psSaving()).toBe(false);
       expect(c.editingId()).toBeNull();
+    });
+
+    function typeInto(el: HTMLInputElement | HTMLTextAreaElement, value: string): void {
+      el.value = value;
+      el.dispatchEvent(new Event('input'));
+    }
+
+    it('edit form: typing, toggling session and clicking Save sends the edited values', async () => {
+      await init();
+      (host().querySelector('button[aria-label="Edit prompt set"]') as HTMLButtonElement).click();
+      await render();
+
+      const form = host().querySelector('.ps-row .ps-form')!;
+      typeInto(form.querySelector('input[name="psEditName"]') as HTMLInputElement, 'Edited');
+      (form.querySelector('mat-checkbox input[type="checkbox"]') as HTMLInputElement).click();
+      typeInto(form.querySelector('textarea[name="psEditPrompt"]') as HTMLTextAreaElement, 'New prompt');
+      expect(c.editName()).toBe('Edited');
+      expect(c.editUseSession()).toBe(false);
+      expect(c.editPrompt()).toBe('New prompt');
+
+      const [saveBtn] = Array.from(form.querySelectorAll('.ps-form-actions button')) as HTMLButtonElement[];
+      saveBtn.click();
+      const req = http.expectOne(r => r.method === 'PUT' && r.url === '/api/prompt-sets/1');
+      expect(req.request.body).toEqual({ name: 'Edited', useSession: false, recommendationPrompt: 'New prompt' });
+      req.flush({ ...DEFAULT_SET, name: 'Edited' });
+      expect(c.editingId()).toBeNull();
+    });
+
+    it('edit form: clicking Cancel leaves edit mode without a request', async () => {
+      await init();
+      (host().querySelector('button[aria-label="Edit prompt set"]') as HTMLButtonElement).click();
+      await render();
+      const buttons = Array.from(host().querySelectorAll('.ps-row .ps-form-actions button')) as HTMLButtonElement[];
+      buttons[1].click();
+      expect(c.editingId()).toBeNull();
+      http.expectNone(r => r.url.startsWith('/api/prompt-sets/'));
+    });
+
+    it('add form: typing, toggling session and clicking Create posts the new set', async () => {
+      await init();
+      (host().querySelector('.ps-add-btn') as HTMLButtonElement).click();
+      await render();
+
+      typeInto(host().querySelector('input[name="psNewName"]') as HTMLInputElement, 'Brand new');
+      const addForm = host().querySelector('input[name="psNewName"]')!.closest('.ps-form')!;
+      (addForm.querySelector('mat-checkbox input[type="checkbox"]') as HTMLInputElement).click();
+      typeInto(host().querySelector('textarea[name="psNewPrompt"]') as HTMLTextAreaElement, 'Prompt X');
+      expect(c.editName()).toBe('Brand new');
+      expect(c.editUseSession()).toBe(false);
+      expect(c.editPrompt()).toBe('Prompt X');
+
+      const [createBtn] = Array.from(addForm.querySelectorAll('.ps-form-actions button')) as HTMLButtonElement[];
+      createBtn.click();
+      const req = http.expectOne(r => r.method === 'POST' && r.url === '/api/prompt-sets');
+      expect(req.request.body).toEqual({ name: 'Brand new', useSession: false, recommendationPrompt: 'Prompt X' });
+      req.flush({ id: 3, name: 'Brand new', useSession: false, recommendationPrompt: 'Prompt X' });
+      expect(c.addingNew()).toBe(false);
+    });
+
+    it('add form: clicking Cancel leaves add mode without a request', async () => {
+      await init();
+      (host().querySelector('.ps-add-btn') as HTMLButtonElement).click();
+      await render();
+      const addForm = host().querySelector('input[name="psNewName"]')!.closest('.ps-form')!;
+      (addForm.querySelectorAll('.ps-form-actions button')[1] as HTMLButtonElement).click();
+      expect(c.addingNew()).toBe(false);
+      http.expectNone(r => r.method === 'POST');
     });
 
     it('saveEdit requires a name', async () => {
