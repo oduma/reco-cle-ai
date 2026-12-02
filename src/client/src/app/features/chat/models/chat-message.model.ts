@@ -1,4 +1,5 @@
 import { Mood } from '../../../core/models/mood';
+import { ChatMode } from '../../../core/models/chat-mode';
 
 export interface ChatMessage {
   role: 'user' | 'model';
@@ -7,4 +8,5 @@ export interface ChatMessage {
   eventId?: number;
   hasSuggestions?: boolean;
   mood?: Mood;
+  mode?: ChatMode;
 }

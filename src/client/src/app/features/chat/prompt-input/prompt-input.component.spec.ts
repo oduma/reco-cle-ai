@@ -2,6 +2,7 @@ import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideZonelessChangeDetection } from '@angular/core';
 import { provideAnimationsAsync } from '@angular/platform-browser/animations/async';
 import { PromptInputComponent } from './prompt-input.component';
+import { ChatMode } from '../../../core/models/chat-mode';
 
 describe('PromptInputComponent', () => {
   let fixture: ComponentFixture<PromptInputComponent>;
@@ -81,6 +82,95 @@ describe('PromptInputComponent', () => {
       expect(sendBtn().querySelector('mat-icon')!.textContent!.trim()).toBe('send');
       expect(bulbBtn().classList).toContain('lightbulb-btn');
       expect(bulbBtn().querySelector('mat-icon')!.textContent!.trim()).toBe('lightbulb');
+    });
+  });
+
+  // ── Mode toggle ─────────────────────────────────────────────────────────────
+
+  describe('mode toggle', () => {
+    let modes: ChatMode[];
+
+    const group = () => el.querySelector<HTMLElement>('.mode-bar mat-button-toggle-group')!;
+    const toggles = () => Array.from(el.querySelectorAll<HTMLElement>('.mode-bar mat-button-toggle'));
+    const toggleBtn = (label: string) =>
+      toggles().find(t => t.textContent!.trim() === label)!.querySelector<HTMLButtonElement>('button')!;
+
+    async function setupMode(mode?: ChatMode, loading = false): Promise<void> {
+      await configure();
+      create({ loading });
+      if (mode) fixture.componentRef.setInput('mode', mode);
+      modes = [];
+      fixture.componentInstance.modeChange.subscribe(v => modes.push(v));
+      await render();
+    }
+
+    it('renders an accessible toggle group above the input row with Discuss then Recommend', async () => {
+      await setupMode();
+      expect(group()).not.toBeNull();
+      expect(group().getAttribute('aria-label')).toBe('Chat mode');
+      expect(toggles().map(t => t.textContent!.trim())).toEqual(['Discuss', 'Recommend']);
+      const area = el.querySelector('.input-area')!;
+      expect(area.firstElementChild!.classList).toContain('mode-bar');
+      expect(area.querySelector('.mode-bar + .input-row')).not.toBeNull();
+    });
+
+    it('selects Recommend by default', async () => {
+      await setupMode();
+      expect(toggleBtn('Recommend').getAttribute('aria-checked')).toBe('true');
+      expect(toggleBtn('Discuss').getAttribute('aria-checked')).toBe('false');
+    });
+
+    it('reflects the discuss mode input', async () => {
+      await setupMode('discuss');
+      expect(toggleBtn('Discuss').getAttribute('aria-checked')).toBe('true');
+      expect(toggleBtn('Recommend').getAttribute('aria-checked')).toBe('false');
+    });
+
+    it('emits discuss when Discuss is clicked in recommend mode', async () => {
+      await setupMode();
+      toggleBtn('Discuss').click();
+      await render();
+      expect(modes).toEqual(['discuss']);
+    });
+
+    it('emits recommend when Recommend is clicked in discuss mode', async () => {
+      await setupMode('discuss');
+      toggleBtn('Recommend').click();
+      await render();
+      expect(modes).toEqual(['recommend']);
+    });
+
+    it('emits nothing when the selected value equals the current mode', async () => {
+      await setupMode('discuss');
+      cmp().onModeChange({ value: 'discuss' });
+      expect(modes).toEqual([]);
+    });
+
+    it('emits nothing for an invalid value', async () => {
+      await setupMode();
+      cmp().onModeChange({ value: 'shout' });
+      cmp().onModeChange({ value: undefined });
+      expect(modes).toEqual([]);
+    });
+
+    it('disables the toggle group while loading', async () => {
+      await setupMode(undefined, true);
+      expect(toggleBtn('Discuss').disabled).toBe(true);
+      expect(toggleBtn('Recommend').disabled).toBe(true);
+      fixture.componentRef.setInput('loading', false);
+      await render();
+      expect(toggleBtn('Discuss').disabled).toBe(false);
+    });
+
+    it('switches the placeholder by mode', async () => {
+      await setupMode();
+      expect(input().getAttribute('placeholder')).toBe('Speak your mind if you want to hear me');
+      fixture.componentRef.setInput('mode', 'discuss');
+      await render();
+      expect(input().getAttribute('placeholder')).toBe('Ask about these tracks or chat about music…');
+      fixture.componentRef.setInput('mode', 'recommend');
+      await render();
+      expect(input().getAttribute('placeholder')).toBe('Speak your mind if you want to hear me');
     });
   });
 

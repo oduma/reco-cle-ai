@@ -15,10 +15,15 @@
         <div class="model-msg-group">
           <div class="message-bubble"
                [class.message-bubble--active]="msg.eventId !== undefined && msg.eventId === activeReplyId()"
-               [class.message-bubble--has-rewind]="msg.hasSuggestions && msg.eventId !== undefined && msg.eventId !== activeReplyId()"
+               [class.message-bubble--has-rewind]="canRewind(msg)"
                [class.message-bubble--clamped]="isTruncated($index)"
                [attr.data-msg-index]="$index">
-            @if (msg.hasSuggestions && msg.eventId !== undefined && msg.eventId !== activeReplyId()) {
+            @if (isDiscuss(msg)) {
+              <span class="mode-badge mode-badge--discuss">Discuss</span>
+            } @else {
+              <span class="mode-badge mode-badge--recommend">Recommend</span>
+            }
+            @if (canRewind(msg)) {
               <button mat-icon-button class="rewind-btn"
                       (click)="activateReply.emit(msg.eventId!)"
                       matTooltip="Show these suggestions"

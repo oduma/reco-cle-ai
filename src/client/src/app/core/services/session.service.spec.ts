@@ -106,8 +106,8 @@ describe('SessionService', () => {
     it('returns populated turns and activeReplyId', () => {
       const mockHistory: SessionHistoryResponse = {
         turns: [
-          { role: 'user', text: 'jazz', timestamp: '2026-05-02T10:00:00Z', eventId: 1, hasSuggestions: false, mood: 'normal' },
-          { role: 'model', text: 'Here is jazz', timestamp: '2026-05-02T10:00:05Z', eventId: 2, hasSuggestions: true, mood: null },
+          { role: 'user', text: 'jazz', timestamp: '2026-05-02T10:00:00Z', eventId: 1, hasSuggestions: false, mood: 'normal', mode: 'recommend' },
+          { role: 'model', text: 'Here is jazz', timestamp: '2026-05-02T10:00:05Z', eventId: 2, hasSuggestions: true, mood: null, mode: 'recommend' },
         ],
         activeReplyId: 2,
       };
@@ -118,6 +118,24 @@ describe('SessionService', () => {
 
       expect(result?.turns.length).toBe(2);
       expect(result?.activeReplyId).toBe(2);
+    });
+
+    it("preserves each turn's mode ('recommend' and 'discuss')", () => {
+      const mockHistory: SessionHistoryResponse = {
+        turns: [
+          { role: 'user', text: 'jazz', timestamp: '2026-05-02T10:00:00Z', eventId: 1, hasSuggestions: false, mood: 'normal', mode: 'recommend' },
+          { role: 'model', text: 'Here is jazz', timestamp: '2026-05-02T10:00:05Z', eventId: 2, hasSuggestions: true, mood: null, mode: 'recommend' },
+          { role: 'user', text: 'why Naima?', timestamp: '2026-05-02T10:01:00Z', eventId: 3, hasSuggestions: false, mood: 'normal', mode: 'discuss' },
+          { role: 'model', text: 'Because...', timestamp: '2026-05-02T10:01:05Z', eventId: 4, hasSuggestions: false, mood: null, mode: 'discuss' },
+        ],
+        activeReplyId: 2,
+      };
+
+      let result: SessionHistoryResponse | undefined;
+      service.getHistory().subscribe(h => (result = h));
+      httpMock.expectOne('/api/session/history').flush(mockHistory);
+
+      expect(result?.turns.map(t => t.mode)).toEqual(['recommend', 'recommend', 'discuss', 'discuss']);
     });
   });
 

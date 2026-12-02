@@ -4,6 +4,7 @@ import {
   Component,
   ElementRef,
   OnDestroy,
+  computed,
   effect,
   input,
   output,
@@ -11,21 +12,33 @@ import {
   viewChild,
 } from '@angular/core';
 import { MatButtonModule } from '@angular/material/button';
+import { MatButtonToggleChange, MatButtonToggleModule } from '@angular/material/button-toggle';
 import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatIconModule } from '@angular/material/icon';
 import { MatInputModule } from '@angular/material/input';
 import { MatMenuModule } from '@angular/material/menu';
+import { ChatMode } from '../../../core/models/chat-mode';
 
 const HISTORY_LIMIT = 50;
 
+const PLACEHOLDERS: Record<ChatMode, string> = {
+  recommend: 'Speak your mind if you want to hear me',
+  discuss:   'Ask about these tracks or chat about music…',
+};
+
+function isChatMode(value: unknown): value is ChatMode {
+  return value === 'recommend' || value === 'discuss';
+}
+
 /**
  * Prompt entry: text field with terminal-style ArrowUp/ArrowDown history,
- * try-line suggestions menu, send FAB and auto-focus after each response.
+ * try-line suggestions menu, send FAB, auto-focus after each response and a
+ * Discuss | Recommend mode toggle.
  */
 @Component({
   selector: 'app-prompt-input',
   standalone: true,
-  imports: [MatButtonModule, MatFormFieldModule, MatIconModule, MatInputModule, MatMenuModule],
+  imports: [MatButtonModule, MatButtonToggleModule, MatFormFieldModule, MatIconModule, MatInputModule, MatMenuModule],
   templateUrl: './prompt-input.component.html',
   styleUrl: './prompt-input.component.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -33,8 +46,12 @@ const HISTORY_LIMIT = 50;
 export class PromptInputComponent implements AfterViewInit, OnDestroy {
   readonly loading  = input(false);
   readonly tryLines = input<string[]>([]);
+  readonly mode     = input<ChatMode>('recommend');
 
   readonly promptSubmitted = output<string>();
+  readonly modeChange      = output<ChatMode>();
+
+  protected readonly placeholder = computed(() => PLACEHOLDERS[this.mode()]);
 
   private readonly promptInput = viewChild.required<ElementRef<HTMLInputElement>>('promptInput');
 
@@ -77,6 +94,11 @@ export class PromptInputComponent implements AfterViewInit, OnDestroy {
 
     this.prompt.set('');
     this.promptSubmitted.emit(text);
+  }
+
+  protected onModeChange(event: Pick<MatButtonToggleChange, 'value'>): void {
+    const value: unknown = event.value;
+    if (isChatMode(value) && value !== this.mode()) this.modeChange.emit(value);
   }
 
   protected onKeydown(event: KeyboardEvent): void {

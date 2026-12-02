@@ -141,43 +141,47 @@
           <h3 class="settings-group-title">{{ group.title }}</h3>
           @for (field of group.fields; track field.key) {
             <div class="field-row" [class.field-row--resettable]="!field.isSecret">
-              <mat-form-field appearance="outline" floatLabel="always" class="settings-field">
-                <mat-label>{{ field.label }}</mat-label>
-                @if (field.type === 'textarea') {
-                  <textarea
-                    matInput
-                    [formControlName]="field.key"
-                    [placeholder]="placeholderFor(field)"
-                    rows="5"
-                    autocomplete="off"
-                    spellcheck="false"
-                    class="settings-textarea"
-                  ></textarea>
-                } @else {
-                  <input
-                    matInput
-                    [type]="fieldType(field)"
-                    [formControlName]="field.key"
-                    [placeholder]="placeholderFor(field)"
-                    autocomplete="off"
-                    spellcheck="false"
-                  />
-                  @if (field.type === 'password') {
-                    <button
-                      matSuffix
-                      mat-icon-button
-                      type="button"
-                      [matTooltip]="isRevealed(field.key) ? 'Hide' : 'Show'"
-                      (click)="toggleReveal(field.key)"
-                      [attr.aria-label]="isRevealed(field.key) ? 'Hide value' : 'Show value'">
-                      <mat-icon>{{ isRevealed(field.key) ? 'visibility_off' : 'visibility' }}</mat-icon>
-                    </button>
+              @if (field.type === 'checkbox') {
+                <mat-checkbox [formControlName]="field.key" class="settings-checkbox">{{ field.label }}</mat-checkbox>
+              } @else {
+                <mat-form-field appearance="outline" floatLabel="always" class="settings-field">
+                  <mat-label>{{ field.label }}</mat-label>
+                  @if (field.type === 'textarea') {
+                    <textarea
+                      matInput
+                      [formControlName]="field.key"
+                      [placeholder]="placeholderFor(field)"
+                      rows="5"
+                      autocomplete="off"
+                      spellcheck="false"
+                      class="settings-textarea"
+                    ></textarea>
+                  } @else {
+                    <input
+                      matInput
+                      [type]="fieldType(field)"
+                      [formControlName]="field.key"
+                      [placeholder]="placeholderFor(field)"
+                      autocomplete="off"
+                      spellcheck="false"
+                    />
+                    @if (field.type === 'password') {
+                      <button
+                        matSuffix
+                        mat-icon-button
+                        type="button"
+                        [matTooltip]="isRevealed(field.key) ? 'Hide' : 'Show'"
+                        (click)="toggleReveal(field.key)"
+                        [attr.aria-label]="isRevealed(field.key) ? 'Hide value' : 'Show value'">
+                        <mat-icon>{{ isRevealed(field.key) ? 'visibility_off' : 'visibility' }}</mat-icon>
+                      </button>
+                    }
                   }
-                }
-                @if (!field.clearable) {
-                  <mat-hint>Leave blank to use environment variable or default</mat-hint>
-                }
-              </mat-form-field>
+                  @if (!field.clearable) {
+                    <mat-hint>Leave blank to use environment variable or default</mat-hint>
+                  }
+                </mat-form-field>
+              }
               @if (!field.isSecret && !field.clearable) {
                 <button
                   mat-icon-button

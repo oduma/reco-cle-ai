@@ -7,9 +7,9 @@
 
 .input-area {
   display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 10px 16px;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px 16px 10px;
   border-top: 1px solid var(--reco-border);
   flex-shrink: 0;
   background-color: var(--reco-surface-0);
@@ -31,8 +31,48 @@
   --mat-fab-foreground-color:#ffffff;
 }
 
+.input-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
 .prompt-field {
   flex: 1;
+  min-width: 0;
+}
+
+// ── Discuss | Recommend mode toggle ───────────────────────────────────────────
+
+.mode-bar {
+  display: flex;
+  min-width: 0;
+}
+
+.mode-toggle {
+  max-width: 100%;
+  --mat-button-toggle-height:          28px;
+  --mat-button-toggle-shape:           999px;
+  --mat-button-toggle-label-text-font: var(--reco-font);
+  --mat-button-toggle-label-text-size: 0.75rem;
+  --mat-button-toggle-label-text-weight: 600;
+  --mat-button-toggle-divider-color:   var(--reco-border-strong);
+  --mat-button-toggle-background-color: var(--reco-surface-1);
+  --mat-button-toggle-text-color:      var(--reco-text-muted);
+  --mat-button-toggle-disabled-state-background-color: var(--reco-surface-1);
+}
+
+.mode-recommend {
+  --mat-button-toggle-selected-state-background-color: var(--reco-primary-dim);
+  --mat-button-toggle-selected-state-text-color:       var(--reco-primary);
+  --mat-button-toggle-disabled-selected-state-background-color: var(--reco-primary-dim);
+}
+
+.mode-discuss {
+  --mat-button-toggle-selected-state-background-color: var(--reco-accent-dim);
+  --mat-button-toggle-selected-state-text-color:       var(--reco-accent);
+  --mat-button-toggle-disabled-selected-state-background-color: var(--reco-accent-dim);
 }
 
 .lightbulb-btn {
