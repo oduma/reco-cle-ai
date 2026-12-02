@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using MediatR;
 using Microsoft.AspNetCore.Mvc;
 using Reco.Api.DTOs;
@@ -12,11 +13,11 @@ namespace Reco.Api.Controllers;
 /// <summary>
 /// Thin MediatR dispatcher for <c>POST /api/recommendations</c> (Epic #3 FR-6). Provider failures map to
 /// fixed, user-safe <c>{ error }</c> messages: no provider payload, status detail or secret reaches the client.
-/// Invalid input rejected by the domain (e.g. an unknown chat mode) maps to <c>400 { error }</c> (Epic #65 FR-7).
+/// An unknown chat mode is rejected at the boundary with <c>400 { error }</c> (Epic #65 FR-7).
 /// </summary>
 [ApiController]
 [Route("api/[controller]")]
-public class RecommendationsController(ISender sender, ILogger<RecommendationsController> logger) : ControllerBase
+public partial class RecommendationsController(ISender sender, ILogger<RecommendationsController> logger) : ControllerBase
 {
     private const string RateLimitedError = "The AI service is busy right now. Please wait a moment and try again.";
     private const string ProviderUnavailableError = "The AI service is temporarily unavailable. Please try again.";
@@ -29,6 +30,17 @@ public class RecommendationsController(ISender sender, ILogger<RecommendationsCo
         [FromBody] RecommendationRequest request,
         CancellationToken cancellationToken)
     {
+        // The chat mode is validated at the boundary so only client input maps to 400; a DomainException raised
+        // later inside the handler is a server-side fault and keeps the logged 500 path below.
+        try
+        {
+            ChatMode.From(request.Mode);
+        }
+        catch (DomainException ex)
+        {
+            return BadRequest(new { error = ex.Message });
+        }
+
         try
         {
             var result = await sender.Send(
@@ -57,10 +69,6 @@ public class RecommendationsController(ISender sender, ILogger<RecommendationsCo
                 ex.ProviderName, ex.StatusCode, ex.Message);
             return StatusCode(StatusCodes.Status502BadGateway, new { error = ProviderUnavailableError });
         }
-        catch (DomainException ex)
-        {
-            return BadRequest(new { error = ex.Message });
-        }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             logger.LogError(ex, "Unexpected error processing recommendations request");
@@ -78,9 +86,10 @@ public class RecommendationsController(ISender sender, ILogger<RecommendationsCo
         result.Mode.Value);
 
     /// <summary>
-    /// Maps the client-reported tracks, silently capping untrusted input: items with a blank title or artist
-    /// are skipped, at most the first 50 valid items are kept and each field is trimmed then cut to 200
-    /// characters. Returns <see langword="null"/> when nothing valid remains.
+    /// Maps the client-reported tracks, silently capping untrusted input: each field has control characters
+    /// and line breaks collapsed to single spaces (so a value cannot break out of its prompt line), is trimmed
+    /// and cut to 200 characters; items left with a blank title or artist are skipped and at most the first 50
+    /// valid items are kept. Returns <see langword="null"/> when nothing valid remains.
     /// </summary>
     private static List<TrackIdentity>? ToActiveTracks(IReadOnlyList<ActiveTrackDto>? items)
     {
@@ -92,20 +101,30 @@ public class RecommendationsController(ISender sender, ILogger<RecommendationsCo
                 break;
             }
 
-            if (item is null || string.IsNullOrWhiteSpace(item.Title) || string.IsNullOrWhiteSpace(item.Artist))
+            if (item is null)
             {
                 continue;
             }
 
-            tracks.Add(TrackIdentity.Create(Truncate(item.Title), Truncate(item.Artist), Truncate(item.Album)));
+            var title = Sanitize(item.Title);
+            var artist = Sanitize(item.Artist);
+            if (title.Length == 0 || artist.Length == 0)
+            {
+                continue;
+            }
+
+            tracks.Add(TrackIdentity.Create(title, artist, Sanitize(item.Album)));
         }
 
         return tracks.Count == 0 ? null : tracks;
     }
 
-    private static string? Truncate(string? value)
+    private static string Sanitize(string? value)
     {
-        var trimmed = value?.Trim();
-        return trimmed is { Length: > MaxActiveTrackFieldLength } ? trimmed[..MaxActiveTrackFieldLength] : trimmed;
+        var collapsed = ControlOrWhitespaceRun().Replace(value ?? string.Empty, " ").Trim();
+        return collapsed.Length > MaxActiveTrackFieldLength ? collapsed[..MaxActiveTrackFieldLength] : collapsed;
     }
+
+    [GeneratedRegex(@"[\p{C}\s]+")]
+    private static partial Regex ControlOrWhitespaceRun();
 }
