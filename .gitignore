@@ -8,6 +8,7 @@ deploy
 linux/dist
 windows/dist
 z-ai-comm
+.depviz
 
 # Optional local secret note files (avoid committing provider credentials)
 **/token.txt
