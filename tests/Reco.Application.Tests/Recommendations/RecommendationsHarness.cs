@@ -108,8 +108,20 @@ internal sealed class RecommendationsHarness
         string? mood = null,
         string? promptSetName = null,
         string? location = null,
-        string? weather = null) =>
-        SendAsync(new GetRecommendationsCommand(prompt, provider, mood, promptSetName, location, weather));
+        string? weather = null,
+        string? mode = null,
+        IReadOnlyList<TrackIdentity>? activeTracks = null) =>
+        SendAsync(new GetRecommendationsCommand(prompt, provider, mood, promptSetName, location, weather, mode, activeTracks));
+
+    /// <summary>Sends a Discuss-mode turn, optionally with the tracks the client reports as displayed.</summary>
+    public Task<GetRecommendationsResult> DiscussAsync(
+        string prompt = "jazz",
+        string? provider = null,
+        string? mood = null,
+        string? location = null,
+        string? weather = null,
+        IReadOnlyList<TrackIdentity>? activeTracks = null) =>
+        SendAsync(prompt, provider, mood, location: location, weather: weather, mode: "discuss", activeTracks: activeTracks);
 
     // ── Builders ──────────────────────────────────────────────────────────
 
@@ -153,6 +165,15 @@ internal sealed class RecommendationsHarness
         Sessions.GetSessionAsync(Arg.Any<string>(), Arg.Any<CancellationToken>())
             .Returns(ci => ListeningSession.Restore(ci.ArgAt<string>(0), null, activeBlockIds));
 
+    /// <summary>The session carries a stored active reply id (e.g. after a rewind) plus its active blocks.</summary>
+    public void GivenSessionWithActiveReply(int? activeReplyId, params int[] activeBlockIds) =>
+        Sessions.GetSessionAsync(Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .Returns(ci => ListeningSession.Restore(ci.ArgAt<string>(0), activeReplyId, activeBlockIds));
+
+    /// <summary>The stored suggestions of <paramref name="aiReplyId"/> (<see langword="null"/> = none stored).</summary>
+    public void GivenSuggestions(int aiReplyId, IReadOnlyList<TrackIdentity>? tracks) =>
+        Sessions.GetSuggestionsAsync(aiReplyId, Arg.Any<CancellationToken>()).Returns(tracks);
+
     public void GivenLibrary(params LocalTrackRecord[] records) =>
         Library.LoadInventoryAsync(Arg.Any<CancellationToken>()).Returns(records);
 
@@ -194,4 +215,8 @@ internal sealed class RecommendationsHarness
     public static string ExpectedSystemInstruction(int min = 10, int max = 20, string template = Template) =>
         PromptTemplate.Create(template)
             .BuildSystemInstruction(TrackCountRange.Create(min, max), PromptDefaults.ResponseFormatAppendix);
+
+    public static string ExpectedDiscussSystemInstruction(int min = 10, int max = 20, string template = Template) =>
+        PromptTemplate.Create(template)
+            .BuildSystemInstruction(TrackCountRange.Create(min, max), PromptDefaults.DiscussResponseFormatAppendix);
 }

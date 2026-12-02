@@ -55,7 +55,8 @@ public class RecommendationsControllerTests
             "Your local library is currently unavailable. Showing all tracks as discovery suggestions.",
             ProviderPreference.Gemini,
             UsedFallback: true,
-            AiReplyEventId: 42);
+            AiReplyEventId: 42,
+            Mode: ChatMode.Recommend);
         _sender.Send(Arg.Any<GetRecommendationsCommand>(), _ct).Returns(result);
 
         var actionResult = await _sut.Post(CreateRequest(), _ct);
@@ -78,7 +79,7 @@ public class RecommendationsControllerTests
     public async Task Post_ForwardsEveryRequestFieldAndTheCancellationToken()
     {
         _sender.Send(Arg.Any<GetRecommendationsCommand>(), _ct)
-            .Returns(new GetRecommendationsResult("ok", [], null, ProviderPreference.InnerShout, false, 7));
+            .Returns(new GetRecommendationsResult("ok", [], null, ProviderPreference.InnerShout, false, 7, ChatMode.Recommend));
 
         var actionResult = await _sut.Post(CreateRequest(), _ct);
 

@@ -35,6 +35,7 @@ public class GetRecommendationsRoutingTests
         result.ProviderUsed.Should().Be(ProviderPreference.Gemini);
         result.UsedFallback.Should().BeFalse();
         result.Narrative.Should().Be(Narrative);
+        result.Mode.Should().Be(ChatMode.Recommend);
     }
 
     [Theory]
@@ -51,6 +52,7 @@ public class GetRecommendationsRoutingTests
         _h.Gemini.ReceivedCalls().Should().BeEmpty();
         result.ProviderUsed.Should().Be(ProviderPreference.From(provider));
         result.UsedFallback.Should().BeFalse();
+        result.Mode.Should().Be(ChatMode.Recommend);
         result.Tracks.Should().ContainSingle().Which.Title.Should().Be("Naima");
     }
 
@@ -79,6 +81,7 @@ public class GetRecommendationsRoutingTests
         args[3].Should().BeNull();
         result.ProviderUsed.Should().Be(ProviderPreference.Gemini);
         result.UsedFallback.Should().BeTrue();
+        result.Mode.Should().Be(ChatMode.Recommend);
         result.Tracks.Should().ContainSingle().Which.Title.Should().Be("So What");
         _h.Dispatched.Single().OfType<Domain.Recommendations.Events.RecommendationsGeneratedEvent>()
             .Single().ProviderUsed.Should().Be(ProviderPreference.Gemini);

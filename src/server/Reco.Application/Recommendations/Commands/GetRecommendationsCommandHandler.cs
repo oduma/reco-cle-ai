@@ -63,36 +63,46 @@ public sealed class GetRecommendationsCommandHandler(
 
     public async Task<GetRecommendationsResult> Handle(GetRecommendationsCommand request, CancellationToken cancellationToken)
     {
+        var mode = ChatMode.From(request.Mode);
+
         var promptSet = await ResolvePromptSetAsync(request.PromptSetName, cancellationToken);
         var promptSetName = promptSet.Name.Value;
         var systemInstruction = promptSet.Template.BuildSystemInstruction(
-            await GetTrackCountRangeAsync(cancellationToken), PromptDefaults.ResponseFormatAppendix);
+            await GetTrackCountRangeAsync(cancellationToken),
+            mode.IsDiscuss ? PromptDefaults.DiscussResponseFormatAppendix : PromptDefaults.ResponseFormatAppendix);
 
         var context = promptSet.UseSession
             ? await sessionContextAssembler.AssembleAsync(promptSetName, cancellationToken)
             : new SessionContext([], null);
 
-        var avoidedArtists = AvoidedArtistsFilter.Parse(
-            await settings.GetStringAsync(AvoidedArtistsKey, string.Empty, cancellationToken));
+        // Discuss mode neither filters tracks nor tells the AI what to avoid, so the list is never read.
+        IReadOnlyList<AvoidedArtist> avoidedArtists = mode.IsDiscuss
+            ? []
+            : AvoidedArtistsFilter.Parse(await settings.GetStringAsync(AvoidedArtistsKey, string.Empty, cancellationToken));
         var mood = ParseMood(request.Mood);
-        var enrichedPrompt = await BuildEnrichedPromptAsync(request, context.Preamble, avoidedArtists, mood, cancellationToken);
+        var enrichedPrompt = await ComposeEnrichedPromptAsync(
+            request, mode, promptSet, context.Preamble, avoidedArtists, mood, cancellationToken);
 
         var promptTimestamp = clock.UtcNow;
         var (result, providerUsed, usedFallback) = await AskProviderAsync(
             ProviderPreference.From(request.Provider), enrichedPrompt, context.History, systemInstruction, cancellationToken);
 
-        var tracks = AvoidedArtistsFilter.Filter(result.Tracks, t => t.Artist, avoidedArtists);
+        // Defensive guard: a Discuss turn never yields tracks, whatever the provider returned.
+        var tracks = mode.IsDiscuss ? [] : AvoidedArtistsFilter.Filter(result.Tracks, t => t.Artist, avoidedArtists);
 
         await sessions.AddEventAsync(
-            SessionEvent.CreateUserChat(0, promptTimestamp, promptSetName, request.Prompt, mood), cancellationToken);
+            SessionEvent.CreateUserChat(0, promptTimestamp, promptSetName, request.Prompt, mood, chatMode: mode),
+            cancellationToken);
 
         var aiReplyId = string.IsNullOrWhiteSpace(result.Narrative)
             ? 0
-            : await PersistReplyAsync(promptSetName, result.Narrative, tracks, providerUsed, cancellationToken);
+            : await PersistReplyAsync(promptSetName, result.Narrative, tracks, providerUsed, mode, cancellationToken);
 
-        var (enrichedTracks, message) = await AnnotateTracksAsync(tracks, cancellationToken);
+        var (enrichedTracks, message) = mode.IsDiscuss
+            ? ([], null)
+            : await AnnotateTracksAsync(tracks, cancellationToken);
 
-        return new GetRecommendationsResult(result.Narrative, enrichedTracks, message, providerUsed, usedFallback, aiReplyId);
+        return new GetRecommendationsResult(result.Narrative, enrichedTracks, message, providerUsed, usedFallback, aiReplyId, mode);
     }
 
     // ── Prompt set and system instruction ─────────────────────────────────
@@ -136,23 +146,63 @@ public sealed class GetRecommendationsCommandHandler(
         : Mood.TryFrom(value, out var mood) ? mood
         : null;
 
-    private async Task<string> BuildEnrichedPromptAsync(
+    /// <summary>
+    /// Recommend: preamble + environment + no-repeat + avoid + mood + prompt (unchanged).
+    /// Discuss: preamble + environment + displayed tracks + mood + prompt.
+    /// </summary>
+    private async Task<string> ComposeEnrichedPromptAsync(
         GetRecommendationsCommand request,
+        ChatMode mode,
+        PromptSet promptSet,
         string? preamble,
         IReadOnlyList<AvoidedArtist> avoidedArtists,
         Mood? mood,
         CancellationToken cancellationToken)
     {
-        var recent = await recommendationHistory.GetRecentAsync(NoRepeatHistorySize, cancellationToken);
+        var activeRecommendationsBlock = string.Empty;
+        var noRepeatBlock = string.Empty;
+        if (mode.IsDiscuss)
+        {
+            var activeTracks = await ResolveDiscussActiveTracksAsync(promptSet, request.ActiveTracks, cancellationToken);
+            activeRecommendationsBlock = RecommendationPromptBuilder.ActiveRecommendationsBlock(activeTracks);
+        }
+        else
+        {
+            var recent = await recommendationHistory.GetRecentAsync(NoRepeatHistorySize, cancellationToken);
+            noRepeatBlock = RecommendationPromptBuilder.NoRepeatBlock(recent);
+        }
+
         var annotation = await GetMoodAnnotationAsync(mood, cancellationToken);
 
         return RecommendationPromptBuilder.Compose(
             preamble,
             RecommendationPromptBuilder.EnvironmentLine(request.LocationContext, request.WeatherContext),
-            RecommendationPromptBuilder.NoRepeatBlock(recent),
+            activeRecommendationsBlock,
+            noRepeatBlock,
             RecommendationPromptBuilder.AvoidArtistsBlock(avoidedArtists),
             RecommendationPromptBuilder.MoodLine(annotation),
             request.Prompt);
+    }
+
+    /// <summary>
+    /// The tracks a Discuss turn talks about: the stored suggestions of the session's active reply (which
+    /// follows rewinds), else the client-reported tracks, else none. A prompt set without a session never
+    /// reads session state.
+    /// </summary>
+    private async Task<IReadOnlyList<TrackIdentity>> ResolveDiscussActiveTracksAsync(
+        PromptSet promptSet, IReadOnlyList<TrackIdentity>? requestedTracks, CancellationToken cancellationToken)
+    {
+        if (promptSet.UseSession)
+        {
+            var session = await sessions.GetSessionAsync(promptSet.Name.Value, cancellationToken);
+            if (session.ActiveReplyId is { } activeReplyId
+                && await sessions.GetSuggestionsAsync(activeReplyId, cancellationToken) is { Count: > 0 } stored)
+            {
+                return stored;
+            }
+        }
+
+        return requestedTracks ?? [];
     }
 
     private async Task<string?> GetMoodAnnotationAsync(Mood? mood, CancellationToken cancellationToken)
@@ -208,17 +258,22 @@ public sealed class GetRecommendationsCommandHandler(
 
     // ── Session log, FIFO eviction and permanent history ──────────────────
 
-    /// <summary>Stores the ai-reply and everything keyed by it, commits, then dispatches events. Returns the reply id.</summary>
+    /// <summary>
+    /// Stores the ai-reply in the sliding window shared by both modes. A Discuss reply then just commits:
+    /// it stores no suggestions or permanent history, keeps the active reply and raises no events. A
+    /// Recommend reply also stores everything keyed by it, commits, then dispatches events. Returns the reply id.
+    /// </summary>
     private async Task<int> PersistReplyAsync(
         string promptSetName,
         string narrative,
         IReadOnlyList<TrackIdentity> tracks,
         ProviderPreference providerUsed,
+        ChatMode mode,
         CancellationToken cancellationToken)
     {
         var repliedAt = clock.UtcNow;
         var aiReplyId = await sessions.AddEventAsync(
-            SessionEvent.CreateAiReply(0, repliedAt, promptSetName, narrative), cancellationToken);
+            SessionEvent.CreateAiReply(0, repliedAt, promptSetName, narrative, chatMode: mode), cancellationToken);
         await sessions.AssignOpenEventsToBlockAsync(aiReplyId, promptSetName, cancellationToken);
 
         var session = await sessions.GetSessionAsync(promptSetName, cancellationToken);
@@ -227,6 +282,12 @@ public sealed class GetRecommendationsCommandHandler(
         if (toEvict.Count > 0)
         {
             await sessions.DeactivateBlocksAsync(promptSetName, toEvict, cancellationToken);
+        }
+
+        if (mode.IsDiscuss)
+        {
+            await unitOfWork.SaveChangesAsync(cancellationToken);
+            return aiReplyId;
         }
 
         if (tracks.Count > 0)

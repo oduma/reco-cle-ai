@@ -45,16 +45,19 @@ public class GetRecommendationsPersistenceTests
         var result = await _h.SendAsync(mood: "cosmic");
 
         result.AiReplyEventId.Should().Be(AiReplyId);
+        result.Mode.Should().Be(ChatMode.Recommend);
         _h.AddedEvents.Should().HaveCount(2);
         var chat = _h.AddedEvents[0];
         chat.EventType.Should().Be(SessionEventType.UserChat);
         chat.Content.Should().Be("jazz");
         chat.Mood.Should().Be(Mood.Cosmic);
+        chat.ChatMode.Should().Be(ChatMode.Recommend);
         chat.Id.Should().Be(0);
         var reply = _h.AddedEvents[1];
         reply.EventType.Should().Be(SessionEventType.AiReply);
         reply.Content.Should().Be(Narrative);
         reply.PromptSetName.Should().Be("Default");
+        reply.ChatMode.Should().Be(ChatMode.Recommend);
 
         Received.InOrder(() =>
         {
@@ -180,6 +183,7 @@ public class GetRecommendationsPersistenceTests
         var result = await _h.SendAsync();
 
         result.AiReplyEventId.Should().Be(0);
+        result.Mode.Should().Be(ChatMode.Recommend);
         result.Narrative.Should().Be(narrative);
         result.Tracks.Should().ContainSingle();
         _h.AddedEvents.Should().ContainSingle().Which.EventType.Should().Be(SessionEventType.UserChat);

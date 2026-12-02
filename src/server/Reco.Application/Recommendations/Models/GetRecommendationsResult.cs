@@ -11,10 +11,12 @@ namespace Reco.Application.Recommendations.Models;
 /// <param name="ProviderUsed">The provider that actually answered (<see cref="ProviderPreference.Value"/> is the wire value).</param>
 /// <param name="UsedFallback">Whether a local provider failed transiently and Gemini answered instead.</param>
 /// <param name="AiReplyEventId">The stored ai-reply event id, or <c>0</c> when the narrative was blank.</param>
+/// <param name="Mode">The resolved chat mode of the turn (never <see langword="null"/>).</param>
 public sealed record GetRecommendationsResult(
     string Narrative,
     IReadOnlyList<EnrichedTrack> Tracks,
     string? Message,
     ProviderPreference ProviderUsed,
     bool UsedFallback,
-    int AiReplyEventId);
+    int AiReplyEventId,
+    ChatMode Mode);

@@ -314,8 +314,10 @@ public class GetRecommendationsPromptTests
         _h.GivenRecentHistory(Track("Naima", "John Coltrane"));
         _h.GivenString(AppSettingKeys.AvoidedArtists, "Kenny G");
 
-        await _h.SendAsync(prompt: "late night", mood: "noir", location: "In Oslo.", weather: "Snowing.");
+        var result = await _h.SendAsync(prompt: "late night", mood: "noir", location: "In Oslo.", weather: "Snowing.");
 
+        result.Mode.Should().Be(ChatMode.Recommend);
+        _h.GeminiArgs()[2].Should().Be(ExpectedSystemInstruction());
         _h.GeminiPrompt().Should().Be(
             "In Oslo. Snowing.\n\n"
             + NoRepeatHeader + "- John Coltrane — Naima\n\n"
@@ -332,8 +334,9 @@ public class GetRecommendationsPromptTests
         _h.GivenString(AppSettingKeys.AvoidedArtists, "Kenny G");
         var preamble = (await new SessionContextAssembler(_h.Sessions, _h.Settings, _h.Clock).AssembleAsync("Default")).Preamble;
 
-        await _h.SendAsync(prompt: "late night", mood: "noir", location: "In Oslo.", weather: "Snowing.");
+        var result = await _h.SendAsync(prompt: "late night", mood: "noir", location: "In Oslo.", weather: "Snowing.");
 
+        result.Mode.Should().Be(ChatMode.Recommend);
         _h.GeminiPrompt().Should().Be(
             preamble + "\n\n"
             + "In Oslo. Snowing.\n\n"
