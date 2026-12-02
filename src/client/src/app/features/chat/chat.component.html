@@ -39,6 +39,8 @@
       <app-prompt-input
         [loading]="loading()"
         [tryLines]="tryLines()"
+        [mode]="mode()"
+        (modeChange)="onModeChange($event)"
         (promptSubmitted)="onPromptSubmitted($event)"
       />
     </section>
@@ -60,11 +62,7 @@
       } @else {
         <div class="reco-empty-state">
           <mat-icon aria-hidden="true">queue_music</mat-icon>
-          @if (loading()) {
-            <p class="reco-loading-text" role="status" aria-live="polite">{{ loadingPhrase.phrase() }}</p>
-          } @else {
-            <p>This is where your mind's music will take shape.</p>
-          }
+          <p>This is where your mind's music will take shape.</p>
         </div>
       }
     </section>

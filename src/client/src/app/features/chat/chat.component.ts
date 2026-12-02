@@ -3,6 +3,7 @@ import { MatDialog, MatDialogModule } from '@angular/material/dialog';
 import { MatIconModule } from '@angular/material/icon';
 import { firstValueFrom } from 'rxjs';
 import {
+  ActiveTrack,
   RecommendationService,
   TrackSuggestion,
   Provider,
@@ -20,6 +21,7 @@ import { MessageListComponent } from './message-list/message-list.component';
 import { PromptInputComponent } from './prompt-input/prompt-input.component';
 import { LoadingPhraseService } from './services/loading-phrase.service';
 import { Mood } from '../../core/models/mood';
+import { ChatMode } from '../../core/models/chat-mode';
 import type { ChatMessage } from './models/chat-message.model';
 
 const PROVIDER_KEY = 'reco-provider';
@@ -68,6 +70,8 @@ export class ChatComponent implements OnInit, OnDestroy {
   protected hasSuggestions = signal(false);
 
   protected activeReplyId = signal<number | null>(null);
+
+  protected mode = signal<ChatMode>('recommend');
 
   protected tryLines    = signal<string[]>([]);
   protected displayHint = signal('');
@@ -260,38 +264,56 @@ export class ChatComponent implements OnInit, OnDestroy {
 
   // ── Requests ─────────────────────────────────────────────────────────────────
 
+  protected onModeChange(next: ChatMode): void {
+    this.mode.set(next);
+  }
+
   protected onPromptSubmitted(text: string): void {
-    this._executeRequest(text, 'normal');
+    this._executeRequest(text, 'normal', this.mode());
   }
 
   protected onMoodSelected(mood: Mood, msg: ChatMessage): void {
     if (mood === (msg.mood ?? 'normal')) return;
     if (this.loading()) return;
-    this._executeRequest(msg.text, mood);
+    this._executeRequest(msg.text, mood, this.mode());
   }
 
-  private _executeRequest(displayText: string, mood: Mood): void {
-    this.messages.update(msgs => [...msgs, { role: 'user', text: displayText, timestamp: new Date(), mood }]);
+  /**
+   * Sends a prompt and applies the Epic #66 FR-4 state-transition matrix:
+   * a 'discuss' request never touches the right-hand panel; a 'recommend'
+   * request keeps the current cards visible until a non-empty reply replaces them.
+   */
+  private _executeRequest(displayText: string, mood: Mood, requestMode: ChatMode): void {
+    const isDiscuss = requestMode === 'discuss';
+    this.messages.update(msgs => [
+      ...msgs,
+      { role: 'user', text: displayText, timestamp: new Date(), mood, mode: requestMode },
+    ]);
 
     this.loading.set(true);
     this.error.set(null);
     this.errorIsRateLimit.set(false);
     this.usedFallback.set(false);
 
-    this.suggestionsLoading.set(true);
-    this.suggestionsError.set(false);
-    this.suggestionsMessage.set(null);
-    this.hasSuggestions.set(true);
+    const hadSuggestions = this.hasSuggestions();
+    if (!isDiscuss) {
+      this.suggestionsLoading.set(true);
+      this.suggestionsError.set(false);
+      this.hasSuggestions.set(true);
+    }
 
+    const activeTracks = isDiscuss ? this.toActiveTracks(this.suggestions()) : null;
     const locationCtx   = this.useLocation() ? this.geoWeatherService.locationContext() : null;
     const weatherCtx    = this.useWeather()  ? this.geoWeatherService.weatherContext()  : null;
     const promptSetName = this.activePromptSetName();
 
     this.recommendationService
-      .getRecommendations(displayText, this.provider(), mood, locationCtx, weatherCtx, promptSetName)
+      .getRecommendations(
+        displayText, this.provider(), mood, locationCtx, weatherCtx, promptSetName, requestMode, activeTracks,
+      )
       .subscribe({
         next: response => {
-          this.activeReplyId.set(response.aiReplyEventId);
+          const showsTracks = !isDiscuss && response.suggestions.length > 0;
           this.messages.update(msgs => [
             ...msgs,
             {
@@ -299,13 +321,23 @@ export class ChatComponent implements OnInit, OnDestroy {
               text: response.narrative,
               timestamp: new Date(),
               eventId: response.aiReplyEventId,
-              hasSuggestions: response.suggestions.length > 0,
+              hasSuggestions: showsTracks,
+              mode: response.mode,
             },
           ]);
-          this.suggestions.set(response.suggestions);
-          this.suggestionsMessage.set(response.message);
+
+          if (!isDiscuss) {
+            if (showsTracks) {
+              this.activeReplyId.set(response.aiReplyEventId);
+              this.suggestions.set(response.suggestions);
+              this.suggestionsMessage.set(response.message);
+            } else {
+              this.hasSuggestions.set(hadSuggestions);
+            }
+            this.suggestionsLoading.set(false);
+          }
+
           this.loading.set(false);
-          this.suggestionsLoading.set(false);
           this.refreshMemory();
 
           if (response.usedFallback) {
@@ -318,10 +350,18 @@ export class ChatComponent implements OnInit, OnDestroy {
           this.errorIsRateLimit.set(err.status === 429);
           this.error.set(err.error?.error ?? 'Something went wrong. Please try again.');
           this.loading.set(false);
-          this.suggestionsError.set(true);
-          this.suggestionsLoading.set(false);
+          if (!isDiscuss) {
+            this.suggestionsError.set(true);
+            this.suggestionsLoading.set(false);
+          }
         },
       });
+  }
+
+  /** Maps the displayed cards to the Discuss-mode context payload; null when no cards are shown. */
+  private toActiveTracks(tracks: TrackSuggestion[]): ActiveTrack[] | null {
+    if (tracks.length === 0) return null;
+    return tracks.map(t => ({ title: t.title, artist: t.artist, album: t.album ?? null }));
   }
 
   protected activateReply(eventId: number): void {
@@ -360,6 +400,7 @@ export class ChatComponent implements OnInit, OnDestroy {
         eventId: t.eventId,
         hasSuggestions: t.hasSuggestions,
         mood: (t.mood ?? 'normal') as Mood,
+        mode: t.mode,
       })));
 
       this.activeReplyId.set(history.activeReplyId);
