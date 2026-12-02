@@ -7,8 +7,8 @@ using Reco.Infrastructure.Persistence;
 namespace Reco.Infrastructure.Tests.Persistence;
 
 /// <summary>
-/// Pins the migration inventory after the move into Reco.Infrastructure: exactly the 7
-/// pre-existing migrations, in ascending order, discovered from the Infrastructure assembly.
+/// Pins the migration inventory: the 7 pre-existing migrations plus the additive Epic #65
+/// <c>AddSessionEventChatMode</c> migration (last), in ascending order, discovered from the Infrastructure assembly.
 /// The connection is never opened, but a unique temp path is used and cleaned up regardless.
 /// </summary>
 public sealed class MigrationInventoryTests : IDisposable
@@ -22,6 +22,7 @@ public sealed class MigrationInventoryTests : IDisposable
         "20260603000001_Phase21_PromptSets",
         "20260603000002_Phase21_ResolveSessionMemoryToken",
         "20260603000003_Phase22_ExtractResponseFormatAppendix",
+        "20261201234834_AddSessionEventChatMode",
     ];
 
     private readonly string _dbPath =
@@ -39,7 +40,7 @@ public sealed class MigrationInventoryTests : IDisposable
             .Options);
 
     [Fact]
-    public void GetMigrations_ReturnsExactlyTheSevenMigrationIdsInAscendingOrder()
+    public void GetMigrations_ReturnsExactlyTheEightMigrationIdsInAscendingOrder()
     {
         using var db = CreateContext();
 

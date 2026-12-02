@@ -21,7 +21,8 @@ public sealed class SessionEvent : Entity<int>
         TrackIdentity? track = null,
         double? durationSeconds = null,
         int? conversationBlock = null,
-        Mood? mood = null)
+        Mood? mood = null,
+        ChatMode? chatMode = null)
         : base(id)
     {
         EventType = eventType;
@@ -33,6 +34,7 @@ public sealed class SessionEvent : Entity<int>
         DurationSeconds = durationSeconds;
         ConversationBlock = conversationBlock;
         Mood = mood;
+        ChatMode = chatMode;
         IsActive = true;
     }
 
@@ -67,6 +69,12 @@ public sealed class SessionEvent : Entity<int>
     public Mood? Mood { get; }
 
     /// <summary>
+    /// Gets the chat mode of a user chat or AI reply; <see langword="null"/> for track and suggestion events and
+    /// when unrecorded (legacy rows).
+    /// </summary>
+    public ChatMode? ChatMode { get; }
+
+    /// <summary>
     /// Creates a user prompt event.
     /// </summary>
     /// <exception cref="DomainException">The prompt set name or content is blank.</exception>
@@ -76,9 +84,10 @@ public sealed class SessionEvent : Entity<int>
         string? promptSetName,
         string? content,
         Mood? mood = null,
-        string? userLabel = null) =>
+        string? userLabel = null,
+        ChatMode? chatMode = null) =>
         new(id, SessionEventType.UserChat, timestamp, promptSetName, userLabel,
-            content: RequireContent(content), mood: mood);
+            content: RequireContent(content), mood: mood, chatMode: chatMode);
 
     /// <summary>
     /// Creates an AI reply event.
@@ -89,8 +98,10 @@ public sealed class SessionEvent : Entity<int>
         DateTimeOffset timestamp,
         string? promptSetName,
         string? content,
-        string? userLabel = null) =>
-        new(id, SessionEventType.AiReply, timestamp, promptSetName, userLabel, content: RequireContent(content));
+        string? userLabel = null,
+        ChatMode? chatMode = null) =>
+        new(id, SessionEventType.AiReply, timestamp, promptSetName, userLabel,
+            content: RequireContent(content), chatMode: chatMode);
 
     /// <summary>
     /// Creates a client-logged track interaction event.
