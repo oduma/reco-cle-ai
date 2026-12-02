@@ -29,7 +29,7 @@ public class GetSettingsQueryHandlerTests
         _repository.GetAllAsync(cts.Token).Returns(
         [
             Setting(AppSettingKeys.GeminiApiKey, "gemini-secret"),
-            Setting(AppSettingKeys.LastFmApiKey, "lastfm-secret"),
+            Setting(AppSettingKeys.DeezerBaseUrl, "https://api.deezer.com/search/album"),
             Setting(AppSettingKeys.AvoidedArtists, "  Artist A\r\nArtist B\n"),
         ]);
 
@@ -37,7 +37,7 @@ public class GetSettingsQueryHandlerTests
 
         result.Should().Equal(
             new SettingItem(AppSettingKeys.GeminiApiKey, "gemini-secret"),
-            new SettingItem(AppSettingKeys.LastFmApiKey, "lastfm-secret"),
+            new SettingItem(AppSettingKeys.DeezerBaseUrl, "https://api.deezer.com/search/album"),
             new SettingItem(AppSettingKeys.AvoidedArtists, "  Artist A\r\nArtist B\n"));
     }
 

@@ -39,7 +39,7 @@ internal sealed class RecommendationsHarness
     public IGeminiGateway Gemini { get; } = Substitute.For<IGeminiGateway>();
     public IOllamaGateway Ollama { get; } = Substitute.For<IOllamaGateway>();
     public IClementineLibraryGateway Library { get; } = Substitute.For<IClementineLibraryGateway>();
-    public ILastFmGateway LastFm { get; } = Substitute.For<ILastFmGateway>();
+    public IAlbumArtGateway AlbumArt { get; } = Substitute.For<IAlbumArtGateway>();
     public IUnitOfWork UnitOfWork { get; } = Substitute.For<IUnitOfWork>();
     public IDomainEventDispatcher Dispatcher { get; } = Substitute.For<IDomainEventDispatcher>();
     public IDateTimeProvider Clock { get; } = Substitute.For<IDateTimeProvider>();
@@ -76,8 +76,8 @@ internal sealed class RecommendationsHarness
         Dispatcher.DispatchAsync(Arg.Do<IEnumerable<IDomainEvent>>(e => Dispatched.Add([.. e])), Arg.Any<CancellationToken>())
             .Returns(Task.CompletedTask);
 
-        LastFm.GetAlbumArtUrlAsync(Arg.Any<TrackIdentity>(), Arg.Any<CancellationToken>())
-            .Returns(ci => $"art:{ci.Arg<TrackIdentity>().Title}");
+        AlbumArt.GetAlbumArtUrlsAsync(Arg.Any<IReadOnlyList<TrackIdentity>>(), Arg.Any<CancellationToken>())
+            .Returns(ci => (IReadOnlyList<string?>)[.. ci.Arg<IReadOnlyList<TrackIdentity>>().Select(t => $"art:{t.Title}")]);
 
         GivenGemini(Narrative, Track("So What", "Miles Davis", "Kind of Blue"));
         GivenOllama(Narrative, Track("Naima", "John Coltrane"));
@@ -94,7 +94,7 @@ internal sealed class RecommendationsHarness
             Cache,
             Gemini,
             Ollama,
-            new TrackEnricher(Library, LastFm, Settings),
+            new TrackEnricher(Library, AlbumArt, Settings),
             UnitOfWork,
             Dispatcher,
             Clock);

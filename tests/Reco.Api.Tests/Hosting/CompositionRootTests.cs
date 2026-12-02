@@ -6,11 +6,16 @@
 //   Program.cs registers AddApplication() + AddInfrastructure(configuration); the legacy raw ADO.NET
 //   AppSettingsRepository / PromptSetRepository / DiaryRepository / DiaryService are gone. Inside the
 //   startup CreateAsyncScope(), right after MigrateAsync(), it sends SeedApplicationSettingsCommand
-//   (overrides: GEMINI_API_KEY, LASTFM_API_KEY, CLEMENTINE_DB_PATH from IConfiguration) and logs the
+//   (overrides: GEMINI_API_KEY, CLEMENTINE_DB_PATH from IConfiguration; Epic #83 FR-5 dropped the
+//   legacy album-art key, which is never seeded even when still configured) and logs the
 //   GEMINI_API_KEY / CLEMENTINE_DB_PATH startup checks through the scoped IAppSettingsReader, using
 //   SecretLogFormatter so a key is never logged in full (and a short key never partially).
 //
-//   * the host boots against REASONIC_DB_PATH and applies all 8 EF Core migrations
+//   * the host boots against REASONIC_DB_PATH and applies all 9 EF Core migrations
+//   * the service provider is built with ValidateOnBuild + ValidateScopes in EVERY environment
+//     (Epic #83 FR-4.6 / AC-9), not only in Development
+//   * IAlbumArtGateway resolves to the Deezer gateway; DEEZER_BASE_URL is seeded into
+//     app_setting_defaults and app_settings and a user override survives a reboot
 //   * app_setting_defaults and app_settings are seeded with every setting + prompt default
 //   * a user-edited value survives a second boot (INSERT-if-missing semantics)
 //   * an environment override is seeded only when the key is absent, never overwriting an existing value
@@ -18,7 +23,7 @@
 //   * a request scope resolves MediatR/UoW plumbing, every Application port (Phase 3A and 3B), the
 //     provider gateways and every Phase 3B MediatR handler
 //   * no legacy Reco.Api.Services / Reco.Api.Models type survives (Phase 3A bridges and Phase 3B
-//     orchestration, session, enrichment, Last.fm and Clementine services are all retired)
+//     orchestration, session, enrichment, album-art and Clementine services are all retired)
 //
 // DB isolation:
 //   builder.UseSetting("REASONIC_DB_PATH", <unique temp file>). WebApplicationFactory feeds
@@ -84,7 +89,7 @@ public sealed class CompositionRootFactory(
         // Never let a developer's real provider keys or Clementine path leak into this host
         // (Program.cs logs the key state at startup and seeds these values into the DB).
         builder.UseSetting(AppSettingKeys.GeminiApiKey, string.Empty);
-        builder.UseSetting(AppSettingKeys.LastFmApiKey, string.Empty);
+
         builder.UseSetting(AppSettingKeys.ClementineDbPath, string.Empty);
         foreach (var (key, value) in settings ?? new Dictionary<string, string>())
         {
@@ -204,7 +209,7 @@ public sealed class CompositionRootTests : IAsyncLifetime
     [InlineData(typeof(IDiaryRepository))]
     [InlineData(typeof(IGeminiGateway))]
     [InlineData(typeof(IOllamaGateway))]
-    [InlineData(typeof(ILastFmGateway))]
+    [InlineData(typeof(IAlbumArtGateway))]
     [InlineData(typeof(IClementineLibraryGateway))]
     [InlineData(typeof(IClementineLauncherGateway))]
     [InlineData(typeof(ISessionHistoryRepository))]
@@ -251,6 +256,26 @@ public sealed class CompositionRootTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task RequestScope_ResolvesTheDeezerAlbumArtGateway()
+    {
+        await using var scope = _factory.Services.CreateAsyncScope();
+
+        var gateway = scope.ServiceProvider.GetRequiredService<IAlbumArtGateway>();
+
+        gateway.GetType().FullName.Should().Be("Reco.Infrastructure.LibraryIntegration.DeezerAlbumArtGateway");
+    }
+
+    [Fact]
+    public async Task Host_SeedsDeezerBaseUrl_IntoAppSettingDefaultsAndAppSettings()
+    {
+        const string expected = "https://api.deezer.com/search/album";
+
+        (await DbProbe.ScalarAsync(_factory.DbPath, "SELECT value FROM app_setting_defaults WHERE key = $key;",
+            ("$key", AppSettingKeys.DeezerBaseUrl))).Should().Be(expected);
+        (await DbProbe.SettingAsync(_factory.DbPath, AppSettingKeys.DeezerBaseUrl)).Should().Be(expected);
+    }
+
+    [Fact]
     public async Task Host_SeedsEveryDefault_IntoAppSettingDefaultsAndAppSettings()
     {
         var expectedKeys = SettingDefaults.All.Keys.Concat(PromptDefaults.All.Keys).ToList();
@@ -269,7 +294,7 @@ public sealed class CompositionRootTests : IAsyncLifetime
     {
         var settings = await DbProbe.KeysAsync(_factory.DbPath, "app_settings");
 
-        settings.Should().NotContain([AppSettingKeys.GeminiApiKey, AppSettingKeys.LastFmApiKey, AppSettingKeys.ClementineDbPath]);
+        settings.Should().NotContain([AppSettingKeys.GeminiApiKey, AppSettingKeys.ClementineDbPath]);
     }
 
     [Fact]
@@ -323,6 +348,8 @@ public sealed class CompositionRootTests : IAsyncLifetime
 /// <summary>Multi-boot seeding semantics and the startup log checks (Sub-Issue #45).</summary>
 public sealed class CompositionRootSeedingTests : IDisposable
 {
+    private const string LegacyLastFmKeyName = "LASTFM_API_KEY";
+
     private readonly string _dbPath = Path.Combine(Path.GetTempPath(), $"reco-host-seed-test-{Guid.NewGuid():N}.db");
 
     public void Dispose()
@@ -346,12 +373,16 @@ public sealed class CompositionRootSeedingTests : IDisposable
         }
 
         await DbProbe.SetSettingAsync(_dbPath, AppSettingKeys.GeminiModel, "user-chosen-model");
+        await DbProbe.SetSettingAsync(_dbPath, AppSettingKeys.DeezerBaseUrl, "https://deezer.mirror.test/search/album");
 
         await using (Boot())
         {
         }
 
         (await DbProbe.SettingAsync(_dbPath, AppSettingKeys.GeminiModel)).Should().Be("user-chosen-model");
+        (await DbProbe.SettingAsync(_dbPath, AppSettingKeys.DeezerBaseUrl)).Should().Be("https://deezer.mirror.test/search/album");
+        (await DbProbe.ScalarAsync(_dbPath, "SELECT value FROM app_setting_defaults WHERE key = $key;",
+            ("$key", AppSettingKeys.DeezerBaseUrl))).Should().Be(SettingDefaults.All[AppSettingKeys.DeezerBaseUrl]);
         Convert.ToInt32(await DbProbe.ScalarAsync(_dbPath, "SELECT COUNT(*) FROM __EFMigrationsHistory;")).Should().Be(9);
         (await DbProbe.ScalarAsync(_dbPath, "SELECT value FROM app_setting_defaults WHERE key = $key;",
             ("$key", AppSettingKeys.GeminiModel))).Should().Be(SettingDefaults.All[AppSettingKeys.GeminiModel]);
@@ -365,28 +396,30 @@ public sealed class CompositionRootSeedingTests : IDisposable
         await using (Boot(new Dictionary<string, string>
         {
             [AppSettingKeys.GeminiApiKey] = "first-gemini-key-123",
-            [AppSettingKeys.LastFmApiKey] = "first-lastfm-key-123",
+            [LegacyLastFmKeyName] = "first-lastfm-key-123",
             [AppSettingKeys.ClementineDbPath] = clementineDb,
         }))
         {
         }
 
         (await DbProbe.SettingAsync(_dbPath, AppSettingKeys.GeminiApiKey)).Should().Be("first-gemini-key-123");
-        (await DbProbe.SettingAsync(_dbPath, AppSettingKeys.LastFmApiKey)).Should().Be("first-lastfm-key-123");
+        (await DbProbe.SettingAsync(_dbPath, LegacyLastFmKeyName)).Should().BeNull("the legacy album-art key is never seeded");
         (await DbProbe.SettingAsync(_dbPath, AppSettingKeys.ClementineDbPath)).Should().Be(clementineDb);
 
         await using (Boot(new Dictionary<string, string>
         {
             [AppSettingKeys.GeminiApiKey] = "second-gemini-key-456",
-            [AppSettingKeys.LastFmApiKey] = "second-lastfm-key-456",
+            [LegacyLastFmKeyName] = "second-lastfm-key-456",
             [AppSettingKeys.ClementineDbPath] = "/somewhere/else.db",
         }))
         {
         }
 
         (await DbProbe.SettingAsync(_dbPath, AppSettingKeys.GeminiApiKey)).Should().Be("first-gemini-key-123");
-        (await DbProbe.SettingAsync(_dbPath, AppSettingKeys.LastFmApiKey)).Should().Be("first-lastfm-key-123");
+        (await DbProbe.SettingAsync(_dbPath, LegacyLastFmKeyName)).Should().BeNull("the legacy album-art key is never seeded");
         (await DbProbe.SettingAsync(_dbPath, AppSettingKeys.ClementineDbPath)).Should().Be(clementineDb);
+        (await DbProbe.KeysAsync(_dbPath, "app_settings")).Should().NotContain(k => k.StartsWith("LASTFM", StringComparison.OrdinalIgnoreCase));
+        (await DbProbe.KeysAsync(_dbPath, "app_setting_defaults")).Should().NotContain(k => k.StartsWith("LASTFM", StringComparison.OrdinalIgnoreCase));
     }
 
     [Fact]
@@ -428,5 +461,55 @@ public sealed class CompositionRootSeedingTests : IDisposable
         {
             File.Delete(clementineDb);
         }
+    }
+}
+
+/// <summary>
+/// Epic #83 FR-4.6 / AC-9: the composition root builds the container with ValidateOnBuild + ValidateScopes in
+/// every environment, so a captive dependency fails the boot even in Production (where ASP.NET Core would
+/// otherwise skip validation).
+/// </summary>
+public sealed class CompositionRootValidationTests : IDisposable
+{
+    private readonly string _dbPath = Path.Combine(Path.GetTempPath(), $"reco-host-validation-test-{Guid.NewGuid():N}.db");
+
+    public void Dispose()
+    {
+        SqliteConnection.ClearAllPools();
+        CompositionRootFactory.DeleteDatabaseFiles(_dbPath);
+    }
+
+    [Theory]
+    [InlineData("Production")]
+    [InlineData("Development")]
+    public async Task CaptiveScopedDependency_FailsTheBoot_InEveryEnvironment(string environment)
+    {
+        await using var root = new CompositionRootFactory(_dbPath);
+        await using var factory = root.WithWebHostBuilder(builder =>
+        {
+            builder.UseEnvironment(environment);
+            builder.ConfigureServices(services => services.AddSingleton<CaptiveSingleton>());
+        });
+
+        var act = () => factory.Services;
+
+        act.Should().Throw<AggregateException>()
+            .WithInnerException<InvalidOperationException>()
+            .WithMessage($"*Cannot consume scoped service*{nameof(IUnitOfWork)}*from singleton*{nameof(CaptiveSingleton)}*");
+    }
+
+    [Fact]
+    public async Task ValidGraph_BootsInProduction()
+    {
+        await using var root = new CompositionRootFactory(_dbPath);
+        await using var factory = root.WithWebHostBuilder(builder => builder.UseEnvironment("Production"));
+        using var client = factory.CreateClient();
+
+        (await client.GetAsync("/health")).StatusCode.Should().Be(HttpStatusCode.OK);
+    }
+
+    private sealed class CaptiveSingleton(IUnitOfWork unitOfWork)
+    {
+        public IUnitOfWork UnitOfWork { get; } = unitOfWork;
     }
 }

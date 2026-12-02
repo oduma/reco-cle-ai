@@ -11,7 +11,7 @@ namespace Reco.Domain.Tests.SettingsAndPrompts;
 //       // == ClementineExePathFor(OperatingSystem.IsWindows())
 //       public static string ClementineExePath { get; }
 //
-//       // The 14 non-secret, non-prompt defaults copied VERBATIM from legacy AppSettingDefaults.All,
+//       // The 13 non-secret, non-prompt defaults copied VERBATIM from legacy AppSettingDefaults.All (minus LASTFM_BASE_URL, removed by Epic #83),
 //       // plus AUTO_SWITCH_TO_DISCUSS_AFTER_RECOMMENDATIONS = "false" (Epic #65 FR-3),
 //       // plus DEEZER_BASE_URL = "https://api.deezer.com/search/album" (Epic #83 FR-1),
 //       // keyed by AppSettingKeys, StringComparer.OrdinalIgnoreCase. No secret keys, no prompt keys.
@@ -32,7 +32,6 @@ public class SettingDefaultsTests
             ["OLLAMA_BASE_URL"] = "http://localhost:11434",
             ["OLLAMA_WHISPER_MODEL"] = "llama3.1:8b",
             ["OLLAMA_SHOUT_MODEL"] = "gemma4:e4b",
-            ["LASTFM_BASE_URL"] = "https://ws.audioscrobbler.com/2.0/",
             ["CLEMENTINE_EXE_PATH"] = ExpectedExePath,
             ["CLEMENTINE_MATCH_THRESHOLD"] = "0.75",
             ["RECOMMENDATION_MIN_TRACKS"] = "10",
@@ -47,9 +46,16 @@ public class SettingDefaultsTests
     }
 
     [Fact]
-    public void All_HasSixteenEntries()
+    public void All_HasFifteenEntries()
     {
-        SettingDefaults.All.Should().HaveCount(16);
+        SettingDefaults.All.Should().HaveCount(15);
+    }
+
+    [Fact]
+    public void All_ContainsNoLastFmKeys()
+    {
+        SettingDefaults.All.Should().NotContainKey("LASTFM_BASE_URL");
+        SettingDefaults.All.Keys.Should().NotContain(k => k.StartsWith("LASTFM", StringComparison.OrdinalIgnoreCase));
     }
 
     [Fact]

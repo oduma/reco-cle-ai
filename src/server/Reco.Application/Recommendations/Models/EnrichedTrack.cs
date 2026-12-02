@@ -12,7 +12,7 @@ namespace Reco.Application.Recommendations.Models;
 /// <param name="InLocalLibrary">Whether the track matched a local Clementine library track.</param>
 /// <param name="FilePath">The matched library file path, or <see langword="null"/>.</param>
 /// <param name="DurationSeconds">The matched library duration in seconds, or <see langword="null"/>.</param>
-/// <param name="AlbumArtUrl">The Last.fm album art URL, or <see langword="null"/>.</param>
+/// <param name="AlbumArtUrl">The album art URL from the configured album-art provider (Deezer), or <see langword="null"/> when unavailable.</param>
 public sealed record EnrichedTrack(
     string Title,
     string Artist,

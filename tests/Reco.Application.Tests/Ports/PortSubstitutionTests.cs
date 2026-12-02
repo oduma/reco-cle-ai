@@ -137,14 +137,6 @@ public class PortSubstitutionTests
         (await gateway.GetRecommendationAsync("x", [], model: "llama3.1:8b")).Should().BeSameAs(result);
     }
 
-    [Fact]
-    public async Task ILastFmGateway_CanBeSubstituted()
-    {
-        var gateway = Substitute.For<ILastFmGateway>();
-        gateway.GetAlbumArtUrlAsync(Track, Arg.Any<CancellationToken>()).Returns("https://img/art.png");
-
-        (await gateway.GetAlbumArtUrlAsync(Track)).Should().Be("https://img/art.png");
-    }
 
     [Fact]
     public async Task IAlbumArtGateway_CanBeSubstituted()

@@ -8,7 +8,7 @@ namespace Reco.Domain.Tests.SettingsAndPrompts;
 //   {
 //       public static SettingKey Create(string? value); // null/blank -> DomainException; trimmed, casing preserved
 //       public string Value    { get; }
-//       // true for GEMINI_API_KEY and LASTFM_API_KEY (ordinal case-insensitive), false otherwise.
+//       // true only for GEMINI_API_KEY (ordinal case-insensitive), false otherwise (Epic #83: LASTFM_API_KEY is no longer a secret).
 //       public bool   IsSecret { get; }
 //       public override string ToString(); // == Value
 //   }
@@ -37,10 +37,9 @@ public class SettingKeyTests
 
     [Theory]
     [InlineData("GEMINI_API_KEY")]
-    [InlineData("LASTFM_API_KEY")]
     [InlineData("gemini_api_key")]
-    [InlineData(" LastFm_Api_Key ")]
-    public void IsSecret_ApiKeys_AreSecret(string value)
+    [InlineData(" Gemini_Api_Key ")]
+    public void IsSecret_GeminiApiKey_IsSecretInAnyCase(string value)
     {
         SettingKey.Create(value).IsSecret.Should().BeTrue();
     }
@@ -48,6 +47,8 @@ public class SettingKeyTests
     [Theory]
     [InlineData("GEMINI_MODEL")]
     [InlineData("LASTFM_BASE_URL")]
+    [InlineData("LASTFM_API_KEY")]
+    [InlineData(" LastFm_Api_Key ")]
     [InlineData("DEEZER_BASE_URL")]
     [InlineData("CLEMENTINE_DB_PATH")]
     [InlineData("AVOIDED_ARTISTS")]
