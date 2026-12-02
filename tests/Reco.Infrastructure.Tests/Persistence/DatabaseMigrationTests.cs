@@ -1,5 +1,7 @@
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Migrations;
 using Reco.Infrastructure.Persistence;
 
 namespace Reco.Infrastructure.Tests.Persistence;
@@ -20,7 +22,11 @@ public sealed class DatabaseMigrationTests : IAsyncLifetime
         "20260603000001_Phase21_PromptSets",
         "20260603000002_Phase21_ResolveSessionMemoryToken",
         "20260603000003_Phase22_ExtractResponseFormatAppendix",
+        "20261201234834_AddSessionEventChatMode",
     ];
+
+    private const string LastPreChatModeMigrationId = "20260603000003_Phase22_ExtractResponseFormatAppendix";
+    private const string ChatModeMigrationId = "20261201234834_AddSessionEventChatMode";
 
     private static readonly string[] AllTables =
     [
@@ -67,7 +73,7 @@ public sealed class DatabaseMigrationTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task FreshDb_Migrate_AppliesAllSevenMigrationsAndCreatesAllTables()
+    public async Task FreshDb_Migrate_AppliesAllEightMigrationsAndCreatesAllTables()
     {
         await using var db = CreateContext();
 
@@ -84,6 +90,7 @@ public sealed class DatabaseMigrationTests : IAsyncLifetime
         }
 
         (await db.Database.GetPendingMigrationsAsync()).Should().BeEmpty();
+        (await ColumnExistsAsync("session_events", "chat_mode")).Should().BeTrue();
     }
 
     // ── Pre-EF legacy DB ──────────────────────────────────────────────────────
@@ -105,7 +112,7 @@ public sealed class DatabaseMigrationTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task LegacyDb_StampThenMigrate_AppliesRemainingSixAndPreservesData()
+    public async Task LegacyDb_StampThenMigrate_AppliesRemainingSevenAndPreservesData()
     {
         await CreateLegacySchemaWithSampleRowsAsync();
         await using var db = CreateContext();
@@ -142,6 +149,13 @@ public sealed class DatabaseMigrationTests : IAsyncLifetime
             .Should().Be(0L);
         (await ScalarAsync("SELECT COUNT(*) FROM prompt_sets WHERE name = 'Default';"))
             .Should().Be(1L);
+
+        // Epic #65: the pre-existing row gains chat_mode = NULL and still reads back through EF.
+        (await ScalarAsync("SELECT chat_mode FROM session_events WHERE id = 1;")).Should().Be(DBNull.Value);
+        var legacyEvent = await db.SessionEvents.AsNoTracking().SingleAsync(e => e.Id == 1);
+        legacyEvent.ChatMode.Should().BeNull();
+        legacyEvent.Content.Should().Be("play something moody");
+        legacyEvent.Mood.Should().Be("Noir");
     }
 
     // ── Already-migrated DB ───────────────────────────────────────────────────
@@ -162,6 +176,52 @@ public sealed class DatabaseMigrationTests : IAsyncLifetime
 
         await db.Database.MigrateAsync();
         (await ReadHistoryAsync()).Should().Equal(before);
+    }
+
+    // ── Seven-migration DB (before Epic #65) ──────────────────────────────────
+
+    [Fact]
+    public async Task SevenMigrationDb_Migrate_AppliesOnlyTheChatModeMigration_AndExistingRowsGetNullChatMode()
+    {
+        await using (var seven = CreateContext())
+        {
+            await seven.GetService<IMigrator>().MigrateAsync(LastPreChatModeMigrationId);
+        }
+
+        (await ColumnExistsAsync("session_events", "chat_mode")).Should().BeFalse();
+        await ExecuteAsync("""
+            INSERT INTO session_events (event_type, timestamp, content, prompt_set_name) VALUES
+                ('user-chat', '2026-11-30T10:00:00.0000000Z', 'old prompt', 'Default'),
+                ('ai-reply',  '2026-11-30T10:00:05.0000000Z', 'old reply',  'Default');
+            """);
+
+        await using var db = CreateContext();
+        await DatabaseBaseline.StampIfNeededAsync(db);
+        (await db.Database.GetPendingMigrationsAsync()).Should().Equal(ChatModeMigrationId);
+
+        await db.Database.MigrateAsync();
+
+        (await db.Database.GetAppliedMigrationsAsync()).Should().Equal(AllMigrationIds);
+        (await ScalarAsync("SELECT COUNT(*) FROM session_events WHERE chat_mode IS NULL;")).Should().Be(2L);
+        var rows = await db.SessionEvents.AsNoTracking().OrderBy(e => e.Id).ToListAsync();
+        rows.Select(r => r.Content).Should().Equal("old prompt", "old reply");
+        rows.Should().OnlyContain(r => r.ChatMode == null);
+    }
+
+    [Fact]
+    public async Task ChatModeMigration_Down_DropsTheColumnAndKeepsRows()
+    {
+        await using var db = CreateContext();
+        await db.Database.MigrateAsync();
+        await ExecuteAsync("""
+            INSERT INTO session_events (event_type, timestamp, content, chat_mode)
+                VALUES ('ai-reply', '2026-12-01T10:00:00.0000000Z', 'reply', 'discuss');
+            """);
+
+        await db.GetService<IMigrator>().MigrateAsync(LastPreChatModeMigrationId);
+
+        (await ColumnExistsAsync("session_events", "chat_mode")).Should().BeFalse();
+        (await ScalarAsync("SELECT content FROM session_events;")).Should().Be("reply");
     }
 
     // ── Model / snapshot alignment ────────────────────────────────────────────
@@ -249,6 +309,17 @@ public sealed class DatabaseMigrationTests : IAsyncLifetime
         await using var cmd = conn.CreateCommand();
         cmd.CommandText = "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = $name;";
         cmd.Parameters.AddWithValue("$name", name);
+        return Convert.ToInt32(await cmd.ExecuteScalarAsync()) > 0;
+    }
+
+    private async Task<bool> ColumnExistsAsync(string table, string column)
+    {
+        await using var conn = new SqliteConnection(ConnectionString);
+        await conn.OpenAsync();
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = "SELECT COUNT(*) FROM pragma_table_info($table) WHERE name = $column;";
+        cmd.Parameters.AddWithValue("$table", table);
+        cmd.Parameters.AddWithValue("$column", column);
         return Convert.ToInt32(await cmd.ExecuteScalarAsync()) > 0;
     }
 

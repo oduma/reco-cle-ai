@@ -11,7 +11,13 @@ namespace Reco.Application.SessionHistory.Models;
 public sealed record SessionHistoryTurn
 {
     private SessionHistoryTurn(
-        int eventId, SessionEventType eventType, string text, DateTimeOffset timestamp, bool hasSuggestions, Mood? mood)
+        int eventId,
+        SessionEventType eventType,
+        string text,
+        DateTimeOffset timestamp,
+        bool hasSuggestions,
+        Mood? mood,
+        ChatMode mode)
     {
         EventId = eventId;
         EventType = eventType;
@@ -19,6 +25,7 @@ public sealed record SessionHistoryTurn
         Timestamp = timestamp;
         HasSuggestions = hasSuggestions;
         Mood = mood;
+        Mode = mode;
     }
 
     /// <summary>Gets the <c>session_events</c> id (the rewind target for AI replies).</summary>
@@ -40,20 +47,32 @@ public sealed record SessionHistoryTurn
     public Mood? Mood { get; }
 
     /// <summary>
+    /// Gets the chat mode of the turn; <see cref="ChatMode.Recommend"/> when unrecorded (legacy rows).
+    /// </summary>
+    public ChatMode Mode { get; }
+
+    /// <summary>
     /// Creates a turn.
     /// </summary>
     /// <exception cref="ArgumentException">
     /// <paramref name="eventType"/> is neither <see cref="SessionEventType.UserChat"/> nor
     /// <see cref="SessionEventType.AiReply"/> (including <see langword="null"/>).
     /// </exception>
+    /// <remarks>A <see langword="null"/> <paramref name="mode"/> becomes <see cref="ChatMode.Recommend"/>.</remarks>
     public static SessionHistoryTurn Create(
-        int eventId, SessionEventType eventType, string text, DateTimeOffset timestamp, bool hasSuggestions, Mood? mood)
+        int eventId,
+        SessionEventType eventType,
+        string text,
+        DateTimeOffset timestamp,
+        bool hasSuggestions,
+        Mood? mood,
+        ChatMode? mode = null)
     {
         if (eventType != SessionEventType.UserChat && eventType != SessionEventType.AiReply)
         {
             throw new ArgumentException("A history turn must be a user chat or an AI reply.", nameof(eventType));
         }
 
-        return new SessionHistoryTurn(eventId, eventType, text, timestamp, hasSuggestions, mood);
+        return new SessionHistoryTurn(eventId, eventType, text, timestamp, hasSuggestions, mood, mode ?? ChatMode.Recommend);
     }
 }

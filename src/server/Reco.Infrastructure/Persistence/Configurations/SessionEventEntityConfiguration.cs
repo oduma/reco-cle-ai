@@ -23,6 +23,7 @@ internal sealed class SessionEventEntityConfiguration : IEntityTypeConfiguration
         e.Property(x => x.ConversationBlock).HasColumnName("conversation_block");
         e.Property(x => x.Mood).HasColumnName("mood");
         e.Property(x => x.PromptSetName).HasColumnName("prompt_set_name").IsRequired().HasDefaultValue("Default");
+        e.Property(x => x.ChatMode).HasColumnName("chat_mode");
         e.HasIndex(x => x.IsActive).HasDatabaseName("idx_se_is_active");
         e.HasIndex(x => x.ConversationBlock).HasDatabaseName("idx_se_conversation_block");
     }

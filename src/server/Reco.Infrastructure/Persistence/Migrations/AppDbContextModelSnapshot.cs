@@ -14,9 +14,33 @@ namespace Reco.Infrastructure.Persistence.Migrations
         protected override void BuildModel(ModelBuilder modelBuilder)
         {
 #pragma warning disable 612, 618
-            modelBuilder.HasAnnotation("ProductVersion", "9.0.0");
+            modelBuilder.HasAnnotation("ProductVersion", "10.0.15");
 
-            modelBuilder.Entity("Reco.Api.Data.Entities.AppSettingEntity", b =>
+            modelBuilder.Entity("Reco.Infrastructure.Persistence.Entities.AppSettingDefaultEntity", b =>
+                {
+                    b.Property<string>("Key")
+                        .HasColumnType("TEXT")
+                        .HasColumnName("key");
+
+                    b.Property<string>("UpdatedAt")
+                        .IsRequired()
+                        .HasColumnType("TEXT")
+                        .HasColumnName("updated_at");
+
+                    b.Property<string>("Value")
+                        .IsRequired()
+                        .HasColumnType("TEXT")
+                        .HasColumnName("value");
+
+                    b.HasKey("Key");
+
+                    b.ToTable("app_setting_defaults", null, t =>
+                        {
+                            t.ExcludeFromMigrations();
+                        });
+                });
+
+            modelBuilder.Entity("Reco.Infrastructure.Persistence.Entities.AppSettingEntity", b =>
                 {
                     b.Property<string>("Key")
                         .HasColumnType("TEXT")
@@ -37,7 +61,7 @@ namespace Reco.Infrastructure.Persistence.Migrations
                     b.ToTable("app_settings", (string)null);
                 });
 
-            modelBuilder.Entity("Reco.Api.Data.Entities.DiaryEntryEntity", b =>
+            modelBuilder.Entity("Reco.Infrastructure.Persistence.Entities.DiaryEntryEntity", b =>
                 {
                     b.Property<string>("Date")
                         .HasColumnType("TEXT")
@@ -58,7 +82,7 @@ namespace Reco.Infrastructure.Persistence.Migrations
                     b.ToTable("diary_entries", (string)null);
                 });
 
-            modelBuilder.Entity("Reco.Api.Data.Entities.PromptSetEntity", b =>
+            modelBuilder.Entity("Reco.Infrastructure.Persistence.Entities.PromptSetEntity", b =>
                 {
                     b.Property<int>("Id")
                         .ValueGeneratedOnAdd()
@@ -86,6 +110,7 @@ namespace Reco.Infrastructure.Persistence.Migrations
                         .HasColumnName("updated_at");
 
                     b.Property<int>("UseSession")
+                        .ValueGeneratedOnAdd()
                         .HasColumnType("INTEGER")
                         .HasDefaultValue(1)
                         .HasColumnName("use_session");
@@ -99,7 +124,7 @@ namespace Reco.Infrastructure.Persistence.Migrations
                     b.ToTable("prompt_sets", (string)null);
                 });
 
-            modelBuilder.Entity("Reco.Api.Data.Entities.RecommendationHistoryEntity", b =>
+            modelBuilder.Entity("Reco.Infrastructure.Persistence.Entities.RecommendationHistoryEntity", b =>
                 {
                     b.Property<int>("Id")
                         .ValueGeneratedOnAdd()
@@ -133,7 +158,7 @@ namespace Reco.Infrastructure.Persistence.Migrations
                     b.ToTable("recommendation_history", (string)null);
                 });
 
-            modelBuilder.Entity("Reco.Api.Data.Entities.SessionEventEntity", b =>
+            modelBuilder.Entity("Reco.Infrastructure.Persistence.Entities.SessionEventEntity", b =>
                 {
                     b.Property<int>("Id")
                         .ValueGeneratedOnAdd()
@@ -147,6 +172,10 @@ namespace Reco.Infrastructure.Persistence.Migrations
                     b.Property<string>("Artist")
                         .HasColumnType("TEXT")
                         .HasColumnName("artist");
+
+                    b.Property<string>("ChatMode")
+                        .HasColumnType("TEXT")
+                        .HasColumnName("chat_mode");
 
                     b.Property<string>("Content")
                         .HasColumnType("TEXT")
@@ -177,6 +206,7 @@ namespace Reco.Infrastructure.Persistence.Migrations
 
                     b.Property<string>("PromptSetName")
                         .IsRequired()
+                        .ValueGeneratedOnAdd()
                         .HasColumnType("TEXT")
                         .HasDefaultValue("Default")
                         .HasColumnName("prompt_set_name");
@@ -208,7 +238,7 @@ namespace Reco.Infrastructure.Persistence.Migrations
                     b.ToTable("session_events", (string)null);
                 });
 
-            modelBuilder.Entity("Reco.Api.Data.Entities.SessionStateEntity", b =>
+            modelBuilder.Entity("Reco.Infrastructure.Persistence.Entities.SessionStateEntity", b =>
                 {
                     b.Property<string>("Key")
                         .HasColumnType("TEXT")

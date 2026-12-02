@@ -15,4 +15,5 @@ public class SessionEventEntity
     public int?    ConversationBlock { get; set; }
     public string? Mood              { get; set; }
     public string  PromptSetName    { get; set; } = "Default";
+    public string? ChatMode          { get; set; }
 }

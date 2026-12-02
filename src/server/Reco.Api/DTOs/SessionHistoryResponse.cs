@@ -11,5 +11,6 @@ public record HistoryTurnDto(
     DateTimeOffset Timestamp,
     int EventId,
     bool HasSuggestions,
-    string? Mood
+    string? Mood,
+    string Mode
 );

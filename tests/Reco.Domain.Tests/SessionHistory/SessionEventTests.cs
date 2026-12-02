@@ -19,15 +19,16 @@ namespace Reco.Domain.Tests.SessionHistory;
 //       public bool             IsActive          { get; } // true on creation
 //       public int?             ConversationBlock { get; } // null on creation, except track-suggestions (= aiReplyId)
 //       public Mood?            Mood              { get; } // only for user-chat; null stays null
+//       public ChatMode?        ChatMode          { get; } // only for user-chat / ai-reply (#69); null stays null
 //
 //       // Common rules for every factory:
 //       //   promptSetName null/blank -> DomainException; userLabel null/blank -> "me", otherwise trimmed.
 //       // content null/blank -> DomainException.
 //       public static SessionEvent CreateUserChat(int id, DateTimeOffset timestamp, string? promptSetName,
-//           string? content, Mood? mood = null, string? userLabel = null);
+//           string? content, Mood? mood = null, string? userLabel = null, ChatMode? chatMode = null);
 //       // content null/blank -> DomainException.
 //       public static SessionEvent CreateAiReply(int id, DateTimeOffset timestamp, string? promptSetName,
-//           string? content, string? userLabel = null);
+//           string? content, string? userLabel = null, ChatMode? chatMode = null);
 //       // eventType/track null -> ArgumentNullException; eventType not IsClientLoggable -> DomainException;
 //       // durationSeconds negative or NaN -> DomainException (null allowed).
 //       public static SessionEvent CreateTrackInteraction(int id, SessionEventType eventType, DateTimeOffset timestamp,
@@ -324,6 +325,48 @@ public class SessionEventTests
 
         again.Should().NotThrow();
         evt.IsActive.Should().BeFalse();
+    }
+
+    // ── ChatMode (Sub-Issue #69, Epic #65 FR-4) ────────────────────────────────
+
+    public static TheoryData<ChatMode?> ChatModes() => new() { ChatMode.Recommend, ChatMode.Discuss, null };
+
+    [Theory]
+    [MemberData(nameof(ChatModes))]
+    public void CreateUserChat_CarriesTheGivenChatMode(ChatMode? mode)
+    {
+        var evt = SessionEvent.CreateUserChat(1, Ts, "Default", "hi", Mood.Noir, "alice", mode);
+
+        evt.ChatMode.Should().BeSameAs(mode);
+        evt.Mood.Should().BeSameAs(Mood.Noir);
+        evt.UserLabel.Should().Be("alice");
+    }
+
+    [Theory]
+    [MemberData(nameof(ChatModes))]
+    public void CreateAiReply_CarriesTheGivenChatMode(ChatMode? mode)
+    {
+        var evt = SessionEvent.CreateAiReply(1, Ts, "Default", "reply", "bot", mode);
+
+        evt.ChatMode.Should().BeSameAs(mode);
+        evt.UserLabel.Should().Be("bot");
+    }
+
+    [Fact]
+    public void CreateUserChatAndAiReply_WithoutAMode_KeepChatModeNull()
+    {
+        SessionEvent.CreateUserChat(1, Ts, "Default", "hi").ChatMode.Should().BeNull();
+        SessionEvent.CreateAiReply(2, Ts, "Default", "reply").ChatMode.Should().BeNull();
+    }
+
+    [Fact]
+    public void TrackAndSuggestionEvents_NeverHaveAChatMode()
+    {
+        SessionEvent.CreateTrackInteraction(1, SessionEventType.TrackAdded, Ts, "Default", Track, 10)
+            .ChatMode.Should().BeNull();
+        SessionEvent.CreateTrackInteraction(2, SessionEventType.TrackYouTube, Ts, "Default", Track, null)
+            .ChatMode.Should().BeNull();
+        SessionEvent.CreateTrackSuggestions(3, Ts, "Default", "[]", 2).ChatMode.Should().BeNull();
     }
 
     [Fact]

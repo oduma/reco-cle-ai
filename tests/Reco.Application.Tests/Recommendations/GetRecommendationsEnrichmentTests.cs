@@ -35,6 +35,7 @@ public class GetRecommendationsEnrichmentTests
 
         result.Tracks.Should().BeEmpty();
         result.Message.Should().Be("No specific tracks were identified for this request.");
+        result.Mode.Should().Be(ChatMode.Recommend);
         await _h.Library.DidNotReceiveWithAnyArgs().LoadInventoryAsync(default);
         await _h.LastFm.DidNotReceiveWithAnyArgs().GetAlbumArtUrlAsync(default!, default);
         _h.Cache.ReceivedCalls().Should().BeEmpty();

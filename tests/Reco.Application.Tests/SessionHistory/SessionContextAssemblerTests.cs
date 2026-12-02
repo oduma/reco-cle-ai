@@ -155,6 +155,41 @@ public class SessionContextAssemblerTests
     }
 
     [Fact]
+    public async Task MixedModeHistory_RecommendDiscussRecommend_AppearsChronologically()
+    {
+        // Epic #65 AC-9: Recommend and Discuss turns share one sliding window and one conversation.
+        using var _ = new CultureScope(CultureInfo.InvariantCulture);
+        GivenEvents(
+            UserChat(At(10, 0), "jazz please", ChatMode.Recommend),
+            AiReply(At(10, 1), "Here are some jazz picks", ChatMode.Recommend),
+            Suggestions(At(10, 1)),
+            UserChat(At(10, 4), "why So What?", ChatMode.Discuss),
+            AiReply(At(10, 5), "Because of its modal structure", ChatMode.Discuss),
+            UserChat(At(10, 8), "now something faster", ChatMode.Recommend),
+            AiReply(At(10, 9), "Try some bebop", ChatMode.Recommend));
+
+        var context = await AssembleAsync();
+
+        context.History.Select(m => (m.Role, m.Content)).Should().Equal(
+            ("user", "jazz please"),
+            ("model", "Here are some jazz picks"),
+            ("user", "why So What?"),
+            ("model", "Because of its modal structure"),
+            ("user", "now something faster"),
+            ("model", "Try some bebop"));
+        context.Preamble.Should().Be(Lines(
+            "[Tuesday 01 December 2026, 10:15 UTC]",
+            "",
+            "Full session history:",
+            "- 10:00 — me: \"jazz please\"",
+            "- 10:01 — Reasonic: \"Here are some jazz picks\"",
+            "- 10:04 — me: \"why So What?\"",
+            "- 10:05 — Reasonic: \"Because of its modal structure\"",
+            "- 10:08 — me: \"now something faster\"",
+            "- 10:09 — Reasonic: \"Try some bebop\""));
+    }
+
+    [Fact]
     public async Task Preamble_HeaderUsesInjectedClock()
     {
         using var _ = new CultureScope(CultureInfo.InvariantCulture);
@@ -524,11 +559,11 @@ public class SessionContextAssemblerTests
 
     private static string Lines(params string[] lines) => string.Join(NewLine, lines);
 
-    private SessionEvent UserChat(DateTimeOffset at, string content) =>
-        SessionEvent.CreateUserChat(_nextId++, at, PromptSetName, content);
+    private SessionEvent UserChat(DateTimeOffset at, string content, ChatMode? chatMode = null) =>
+        SessionEvent.CreateUserChat(_nextId++, at, PromptSetName, content, chatMode: chatMode);
 
-    private SessionEvent AiReply(DateTimeOffset at, string content) =>
-        SessionEvent.CreateAiReply(_nextId++, at, PromptSetName, content);
+    private SessionEvent AiReply(DateTimeOffset at, string content, ChatMode? chatMode = null) =>
+        SessionEvent.CreateAiReply(_nextId++, at, PromptSetName, content, chatMode: chatMode);
 
     private SessionEvent Suggestions(DateTimeOffset at) =>
         SessionEvent.CreateTrackSuggestions(_nextId++, at, PromptSetName, "[{\"title\":\"x\"}]", aiReplyId: 1);

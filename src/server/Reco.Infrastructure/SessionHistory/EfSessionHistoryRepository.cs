@@ -118,6 +118,7 @@ internal sealed class EfSessionHistoryRepository : ISessionHistoryRepository
                 e.Timestamp,
                 e.Content,
                 e.Mood,
+                e.ChatMode,
                 HasSuggestions = _dbContext.SessionEvents.Any(s =>
                     s.EventType == TrackSuggestions && s.IsActive == 1 && s.ConversationBlock == e.Id),
             })
@@ -137,11 +138,12 @@ internal sealed class EfSessionHistoryRepository : ISessionHistoryRepository
                 row.Content,
                 timestamp,
                 row.HasSuggestions,
-                ToMood(row.Mood)));
+                ToMood(row.Mood),
+                ToChatMode(row.ChatMode)));
         }
 
-        var activeReplyIds = await GetActiveReplyIdsAsync(promptSetName, cancellationToken);
-        return new SessionHistorySnapshot(turns, await ResolveActiveReplyIdAsync(promptSetName, activeReplyIds, cancellationToken));
+        var activeReplies = await GetActiveRepliesAsync(promptSetName, cancellationToken);
+        return new SessionHistorySnapshot(turns, await ResolveActiveReplyIdAsync(promptSetName, activeReplies, cancellationToken));
     }
 
     public async Task<IReadOnlyList<TrackIdentity>?> GetSuggestionsAsync(int aiReplyId, CancellationToken cancellationToken = default)
@@ -158,9 +160,9 @@ internal sealed class EfSessionHistoryRepository : ISessionHistoryRepository
 
     public async Task<ListeningSession> GetSessionAsync(string promptSetName, CancellationToken cancellationToken = default)
     {
-        var activeReplyIds = await GetActiveReplyIdsAsync(promptSetName, cancellationToken);
-        var activeReplyId = await ResolveActiveReplyIdAsync(promptSetName, activeReplyIds, cancellationToken);
-        return ListeningSession.Restore(promptSetName, activeReplyId, activeReplyIds);
+        var activeReplies = await GetActiveRepliesAsync(promptSetName, cancellationToken);
+        var activeReplyId = await ResolveActiveReplyIdAsync(promptSetName, activeReplies, cancellationToken);
+        return ListeningSession.Restore(promptSetName, activeReplyId, activeReplies.Select(r => r.Id).ToList());
     }
 
     public async Task SaveActiveReplyAsync(ListeningSession session, CancellationToken cancellationToken = default)
@@ -217,20 +219,22 @@ internal sealed class EfSessionHistoryRepository : ISessionHistoryRepository
 
     private static string ActiveReplyKey(string promptSetName) => ActiveReplyKeyPrefix + promptSetName;
 
-    private Task<List<int>> GetActiveReplyIdsAsync(string promptSetName, CancellationToken cancellationToken) =>
+    /// <summary>The set's active AI replies (id and raw stored chat mode), oldest (lowest id) first.</summary>
+    private Task<List<ActiveReply>> GetActiveRepliesAsync(string promptSetName, CancellationToken cancellationToken) =>
         _dbContext.SessionEvents
             .AsNoTracking()
             .Where(e => e.IsActive == 1 && e.PromptSetName == promptSetName && e.EventType == AiReply)
             .OrderBy(e => e.Id)
-            .Select(e => e.Id)
+            .Select(e => new ActiveReply(e.Id, e.ChatMode))
             .ToListAsync(cancellationToken);
 
     /// <summary>
     /// The stored <c>active_reply_id:&lt;name&gt;</c> when it is one of the set's active AI replies; otherwise the
-    /// newest active AI reply (MAX(id)); <see langword="null"/> when there is none.
+    /// newest active AI reply that is not a discuss turn (legacy NULL, blank or unknown modes count as recommend);
+    /// <see langword="null"/> when there is none, so hydration never points at a reply without suggestions.
     /// </summary>
     private async Task<int?> ResolveActiveReplyIdAsync(
-        string promptSetName, List<int> activeReplyIdsAscending, CancellationToken cancellationToken)
+        string promptSetName, List<ActiveReply> activeRepliesAscending, CancellationToken cancellationToken)
     {
         var key = ActiveReplyKey(promptSetName);
         var stored = await _dbContext.SessionState
@@ -240,12 +244,13 @@ internal sealed class EfSessionHistoryRepository : ISessionHistoryRepository
             .FirstOrDefaultAsync(cancellationToken);
 
         if (int.TryParse(stored, NumberStyles.Integer, CultureInfo.InvariantCulture, out var storedId)
-            && activeReplyIdsAscending.Contains(storedId))
+            && activeRepliesAscending.Exists(r => r.Id == storedId))
         {
             return storedId;
         }
 
-        return activeReplyIdsAscending.Count == 0 ? null : activeReplyIdsAscending[^1];
+        // Matched in memory on the small projected list: case-insensitive and tolerant of legacy values.
+        return activeRepliesAscending.LastOrDefault(r => ToChatMode(r.ChatMode)?.IsDiscuss != true)?.Id;
     }
 
     private async Task DeactivateAsync(Expression<Func<SessionEventEntity, bool>> predicate, CancellationToken cancellationToken)
@@ -288,6 +293,7 @@ internal sealed class EfSessionHistoryRepository : ISessionHistoryRepository
         ConversationBlock = sessionEvent.ConversationBlock,
         Mood = sessionEvent.Mood?.Name,
         PromptSetName = sessionEvent.PromptSetName,
+        ChatMode = sessionEvent.ChatMode?.Value,
     };
 
     /// <summary>Rehydrates a stored row, or returns <see langword="null"/> for a malformed legacy row.</summary>
@@ -321,12 +327,14 @@ internal sealed class EfSessionHistoryRepository : ISessionHistoryRepository
     {
         if (eventType == SessionEventType.UserChat)
         {
-            return SessionEvent.CreateUserChat(row.Id, timestamp, row.PromptSetName, row.Content, ToMood(row.Mood), row.UserLabel);
+            return SessionEvent.CreateUserChat(
+                row.Id, timestamp, row.PromptSetName, row.Content, ToMood(row.Mood), row.UserLabel, ToChatMode(row.ChatMode));
         }
 
         if (eventType == SessionEventType.AiReply)
         {
-            return SessionEvent.CreateAiReply(row.Id, timestamp, row.PromptSetName, row.Content, row.UserLabel);
+            return SessionEvent.CreateAiReply(
+                row.Id, timestamp, row.PromptSetName, row.Content, row.UserLabel, ToChatMode(row.ChatMode));
         }
 
         if (eventType == SessionEventType.TrackSuggestions)
@@ -343,6 +351,13 @@ internal sealed class EfSessionHistoryRepository : ISessionHistoryRepository
     /// <summary>Null, blank and unknown (legacy) moods map to <see langword="null"/>; never throws.</summary>
     private static Mood? ToMood(string? value) =>
         !string.IsNullOrWhiteSpace(value) && Mood.TryFrom(value, out var mood) ? mood : null;
+
+    /// <summary>
+    /// "recommend" / "discuss" (trimmed, case-insensitive) map to their mode; null, blank and unknown (legacy) values
+    /// map to <see langword="null"/>. Never throws.
+    /// </summary>
+    private static ChatMode? ToChatMode(string? value) =>
+        !string.IsNullOrWhiteSpace(value) && ChatMode.TryFrom(value, out var mode) ? mode : null;
 
     /// <summary>Parses stored suggestions, dropping items without a title or artist; corrupt JSON yields null.</summary>
     private static List<TrackIdentity>? DeserializeSuggestions(string content)
@@ -362,6 +377,9 @@ internal sealed class EfSessionHistoryRepository : ISessionHistoryRepository
             .Select(t => TrackIdentity.Create(t!.Title, t.Artist, t.Album))
             .ToList();
     }
+
+    /// <summary>An active AI reply id with its raw stored <c>chat_mode</c>.</summary>
+    private sealed record ActiveReply(int Id, string? ChatMode);
 
     /// <summary>The persisted suggestion item; serialized as camelCase <c>{"title","artist","album"}</c>.</summary>
     private sealed record StoredTrack(string? Title, string? Artist, string? Album);

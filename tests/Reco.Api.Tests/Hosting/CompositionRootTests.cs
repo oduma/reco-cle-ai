@@ -10,7 +10,7 @@
 //   GEMINI_API_KEY / CLEMENTINE_DB_PATH startup checks through the scoped IAppSettingsReader, using
 //   SecretLogFormatter so a key is never logged in full (and a short key never partially).
 //
-//   * the host boots against REASONIC_DB_PATH and applies all 7 EF Core migrations
+//   * the host boots against REASONIC_DB_PATH and applies all 8 EF Core migrations
 //   * app_setting_defaults and app_settings are seeded with every setting + prompt default
 //   * a user-edited value survives a second boot (INSERT-if-missing semantics)
 //   * an environment override is seeded only when the key is absent, never overwriting an existing value
@@ -163,7 +163,7 @@ internal static class DbProbe
 
 public sealed class CompositionRootTests : IAsyncLifetime
 {
-    private const int ExpectedMigrationCount = 7;
+    private const int ExpectedMigrationCount = 8;
 
     private readonly CompositionRootFactory _factory = new();
     private readonly string? _trackedRepoDb = FindTrackedRepoDb();
@@ -352,7 +352,7 @@ public sealed class CompositionRootSeedingTests : IDisposable
         }
 
         (await DbProbe.SettingAsync(_dbPath, AppSettingKeys.GeminiModel)).Should().Be("user-chosen-model");
-        Convert.ToInt32(await DbProbe.ScalarAsync(_dbPath, "SELECT COUNT(*) FROM __EFMigrationsHistory;")).Should().Be(7);
+        Convert.ToInt32(await DbProbe.ScalarAsync(_dbPath, "SELECT COUNT(*) FROM __EFMigrationsHistory;")).Should().Be(8);
         (await DbProbe.ScalarAsync(_dbPath, "SELECT value FROM app_setting_defaults WHERE key = $key;",
             ("$key", AppSettingKeys.GeminiModel))).Should().Be(SettingDefaults.All[AppSettingKeys.GeminiModel]);
     }

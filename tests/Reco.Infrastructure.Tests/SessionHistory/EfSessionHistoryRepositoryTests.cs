@@ -68,7 +68,8 @@ public sealed class EfSessionHistoryRepositoryTests : SqliteTestDatabase
         string? Album = null,
         string? Title = null,
         double? Duration = null,
-        string UserLabel = "me");
+        string UserLabel = "me",
+        string? ChatMode = null);
 
     /// <summary>Inserts a raw row with every column explicit (so is_active = 0 is honoured).</summary>
     private async Task<int> InsertAsync(Row row)
@@ -79,8 +80,8 @@ public sealed class EfSessionHistoryRepositoryTests : SqliteTestDatabase
         command.CommandText = """
             INSERT INTO session_events
                 (event_type, timestamp, user_label, content, artist, album, title,
-                 duration_seconds, is_active, conversation_block, mood, prompt_set_name)
-            VALUES ($type, $ts, $user, $content, $artist, $album, $title, $dur, $active, $block, $mood, $ps);
+                 duration_seconds, is_active, conversation_block, mood, prompt_set_name, chat_mode)
+            VALUES ($type, $ts, $user, $content, $artist, $album, $title, $dur, $active, $block, $mood, $ps, $mode);
             SELECT last_insert_rowid();
             """;
         command.Parameters.AddWithValue("$type", row.EventType);
@@ -95,6 +96,7 @@ public sealed class EfSessionHistoryRepositoryTests : SqliteTestDatabase
         command.Parameters.AddWithValue("$block", (object?)row.Block ?? DBNull.Value);
         command.Parameters.AddWithValue("$mood", (object?)row.Mood ?? DBNull.Value);
         command.Parameters.AddWithValue("$ps", row.PromptSetName);
+        command.Parameters.AddWithValue("$mode", (object?)row.ChatMode ?? DBNull.Value);
         return Convert.ToInt32(await command.ExecuteScalarAsync());
     }
 
@@ -1013,5 +1015,222 @@ public sealed class EfSessionHistoryRepositoryTests : SqliteTestDatabase
         var session = await repository.GetSessionAsync(Default);
         session.ActiveBlockIds.Should().Equal(reply);
         session.ActiveReplyId.Should().Be(reply);
+    }
+
+    // ── chat_mode persistence & hydration (Sub-Issue #70, Epic #65 FR-5) ────
+
+    private const string Recommend = "recommend";
+    private const string Discuss = "discuss";
+
+    public static TheoryData<string?> PersistedModes() => new() { Recommend, Discuss, null };
+
+    private static ChatMode? ModeFor(string? value) =>
+        value is null ? null : value == Discuss ? ChatMode.Discuss : ChatMode.Recommend;
+
+    [Theory]
+    [MemberData(nameof(PersistedModes))]
+    public async Task AddEventAsync_PersistsTheChatModeOfUserChatsAndAiReplies_AndRehydratesItIdentically(string? stored)
+    {
+        var mode = ModeFor(stored);
+        await using var db = CreateContext();
+        var repository = CreateRepository(db);
+
+        var chat = await repository.AddEventAsync(
+            SessionEvent.CreateUserChat(0, Now, Default, "prompt", Mood.Noir, chatMode: mode));
+        var reply = await repository.AddEventAsync(SessionEvent.CreateAiReply(0, Now, Default, "reply", chatMode: mode));
+
+        (await ReadRowAsync(chat)).ChatMode.Should().Be(stored);
+        (await ReadRowAsync(reply)).ChatMode.Should().Be(stored);
+
+        var events = await repository.GetActiveEventsAsync(Default);
+        events.Select(e => e.Id).Should().Equal(chat, reply);
+        events.Should().OnlyContain(e => e.ChatMode == mode);
+        events[0].Mood.Should().Be(Mood.Noir);
+    }
+
+    [Fact]
+    public async Task AddEventAsync_StoresNullChatMode_ForTrackAndSuggestionEvents()
+    {
+        await using var db = CreateContext();
+        var repository = CreateRepository(db);
+
+        var reply = await repository.AddEventAsync(SessionEvent.CreateAiReply(0, Now, Default, "reply", chatMode: ChatMode.Discuss));
+        await repository.AddEventAsync(SessionEvent.CreateTrackInteraction(
+            0, SessionEventType.TrackAdded, Now, Default, TrackIdentity.Create("Song", "Band"), 10));
+        await repository.AddSuggestionsAsync(reply, Default, [TrackIdentity.Create("Song", "Band")]);
+        await db.SaveChangesAsync();
+
+        (await ReadRowsAsync()).Where(r => r.Id != reply).Should().HaveCount(2).And.OnlyContain(r => r.ChatMode == null);
+    }
+
+    [Theory]
+    [InlineData(null, null)]
+    [InlineData("", null)]
+    [InlineData("  ", null)]
+    [InlineData("garbage", null)]
+    [InlineData("DISCUSS", "discuss")]
+    [InlineData(" Recommend ", "recommend")]
+    public async Task GetActiveEventsAsync_MapsStoredChatModes_WithoutThrowing(string? stored, string? expected)
+    {
+        await InsertAsync(new Row(UserChat, ChatMode: stored));
+        await InsertAsync(new Row(AiReply, ChatMode: stored));
+        await InsertAsync(new Row(TrackAdded, Content: null, Artist: "A", Title: "T", ChatMode: stored));
+        await using var db = CreateContext();
+
+        var events = await CreateRepository(db).GetActiveEventsAsync(Default);
+
+        events.Should().HaveCount(3);
+        events[0].ChatMode?.Value.Should().Be(expected);
+        (events[0].ChatMode is null).Should().Be(expected is null);
+        events[1].ChatMode?.Value.Should().Be(expected);
+        (events[1].ChatMode is null).Should().Be(expected is null);
+        events[2].ChatMode.Should().BeNull("track events never carry a chat mode");
+    }
+
+    [Fact]
+    public async Task GetSnapshotAsync_MapsLegacyAndStoredChatModes_DiscussOnlyWhenStoredAsDiscuss()
+    {
+        var ids = new List<int>();
+        foreach (var stored in new[] { null, "", "  ", "garbage", "DISCUSS", Recommend })
+        {
+            ids.Add(await InsertAsync(new Row(UserChat, Content: $"chat {stored}", ChatMode: stored)));
+            ids.Add(await InsertAsync(new Row(AiReply, Content: $"reply {stored}", ChatMode: stored)));
+        }
+
+        await using var db = CreateContext();
+
+        var snapshot = await CreateRepository(db).GetSnapshotAsync(Default);
+
+        snapshot.Turns.Select(t => t.EventId).Should().Equal(ids);
+        snapshot.Turns.Select(t => t.Mode).Should().Equal(
+            ChatMode.Recommend, ChatMode.Recommend,
+            ChatMode.Recommend, ChatMode.Recommend,
+            ChatMode.Recommend, ChatMode.Recommend,
+            ChatMode.Recommend, ChatMode.Recommend,
+            ChatMode.Discuss, ChatMode.Discuss,
+            ChatMode.Recommend, ChatMode.Recommend);
+    }
+
+    // ── active reply resolution with discuss turns ──────────────────────────
+
+    [Fact]
+    public async Task GetSnapshotAsync_KeepsAValidStoredActiveReply_EvenWhenNewerDiscussRepliesExist()
+    {
+        await InsertAsync(new Row(AiReply, ChatMode: Recommend));
+        var rewound = await InsertAsync(new Row(AiReply, ChatMode: Recommend));
+        await InsertAsync(new Row(AiReply, ChatMode: Discuss));
+        await InsertAsync(new Row(AiReply, ChatMode: Discuss));
+        await SetStateAsync($"active_reply_id:{Default}", rewound.ToString());
+        await using var db = CreateContext();
+
+        (await CreateRepository(db).GetSnapshotAsync(Default)).ActiveReplyId.Should().Be(rewound);
+    }
+
+    [Fact]
+    public async Task GetSnapshotAsync_KeepsAValidStoredDiscussReply()
+    {
+        await InsertAsync(new Row(AiReply, ChatMode: Recommend));
+        var discuss = await InsertAsync(new Row(AiReply, ChatMode: Discuss));
+        await SetStateAsync($"active_reply_id:{Default}", discuss.ToString());
+        await using var db = CreateContext();
+
+        (await CreateRepository(db).GetSnapshotAsync(Default)).ActiveReplyId.Should().Be(discuss);
+    }
+
+    [Theory]
+    [InlineData("no-row")]
+    [InlineData("missing")]
+    [InlineData("evicted")]
+    public async Task GetSnapshotAsync_FallsBackToTheNewestNonDiscussReply_SkippingNewerDiscussReplies(string staleness)
+    {
+        var evicted = await InsertAsync(new Row(AiReply, IsActive: 0, ChatMode: Recommend));
+        await InsertAsync(new Row(AiReply, ChatMode: Recommend));
+        var newestRecommend = await InsertAsync(new Row(AiReply, ChatMode: Recommend));
+        await InsertAsync(new Row(AiReply, ChatMode: Discuss));
+        await InsertAsync(new Row(AiReply, ChatMode: "DISCUSS"));
+        await InsertAsync(new Row(AiReply, ChatMode: Discuss, PromptSetName: Other));
+        var key = $"active_reply_id:{Default}";
+        switch (staleness)
+        {
+            case "missing": await SetStateAsync(key, "9999"); break;
+            case "evicted": await SetStateAsync(key, evicted.ToString()); break;
+        }
+        await using var db = CreateContext();
+
+        (await CreateRepository(db).GetSnapshotAsync(Default)).ActiveReplyId.Should().Be(newestRecommend);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("garbage")]
+    public async Task GetSnapshotAsync_TreatsLegacyAndUnknownModesAsRecommend_WhenFallingBack(string? stored)
+    {
+        var legacy = await InsertAsync(new Row(AiReply, ChatMode: stored));
+        await InsertAsync(new Row(AiReply, ChatMode: Discuss));
+        await using var db = CreateContext();
+
+        (await CreateRepository(db).GetSnapshotAsync(Default)).ActiveReplyId.Should().Be(legacy);
+    }
+
+    [Fact]
+    public async Task GetSnapshotAsync_HasNoActiveReply_WhenEveryActiveReplyIsDiscuss()
+    {
+        var evictedRecommend = await InsertAsync(new Row(AiReply, IsActive: 0, ChatMode: Recommend));
+        await InsertAsync(new Row(AiReply, ChatMode: Discuss));
+        await InsertAsync(new Row(AiReply, ChatMode: "Discuss"));
+        await InsertAsync(new Row(AiReply, ChatMode: Recommend, PromptSetName: Other));
+        await SetStateAsync($"active_reply_id:{Default}", evictedRecommend.ToString());
+        await using var db = CreateContext();
+
+        var snapshot = await CreateRepository(db).GetSnapshotAsync(Default);
+
+        snapshot.ActiveReplyId.Should().BeNull();
+        snapshot.Turns.Should().HaveCount(2);
+    }
+
+    [Fact]
+    public async Task GetSessionAsync_ActiveBlocksIncludeBothModesOldestFirst_AndTheActiveReplyIsTheNewestNonDiscuss()
+    {
+        var recommend1 = await InsertAsync(new Row(AiReply, ChatMode: Recommend));
+        var legacy = await InsertAsync(new Row(AiReply, ChatMode: null));
+        var discuss1 = await InsertAsync(new Row(AiReply, ChatMode: Discuss));
+        await InsertAsync(new Row(UserChat, ChatMode: Discuss));
+        var discuss2 = await InsertAsync(new Row(AiReply, ChatMode: Discuss));
+        await using var db = CreateContext();
+
+        var session = await CreateRepository(db).GetSessionAsync(Default);
+
+        session.ActiveBlockIds.Should().Equal(recommend1, legacy, discuss1, discuss2);
+        session.ActiveReplyId.Should().Be(legacy);
+    }
+
+    [Fact]
+    public async Task GetSessionAsync_KeepsAValidStoredReply_EvenWhenNewerDiscussRepliesExist()
+    {
+        var recommend = await InsertAsync(new Row(AiReply, ChatMode: Recommend));
+        var discuss = await InsertAsync(new Row(AiReply, ChatMode: Discuss));
+        await SetStateAsync($"active_reply_id:{Default}", recommend.ToString());
+        await using var db = CreateContext();
+
+        var session = await CreateRepository(db).GetSessionAsync(Default);
+
+        session.ActiveBlockIds.Should().Equal(recommend, discuss);
+        session.ActiveReplyId.Should().Be(recommend);
+    }
+
+    [Fact]
+    public async Task GetSessionAsync_HasNoActiveReply_WhenOnlyDiscussRepliesRemainActive()
+    {
+        var evicted = await InsertAsync(new Row(AiReply, IsActive: 0, ChatMode: Recommend));
+        var discuss1 = await InsertAsync(new Row(AiReply, ChatMode: Discuss));
+        var discuss2 = await InsertAsync(new Row(AiReply, ChatMode: Discuss));
+        await SetStateAsync($"active_reply_id:{Default}", evicted.ToString());
+        await using var db = CreateContext();
+
+        var session = await CreateRepository(db).GetSessionAsync(Default);
+
+        session.ActiveBlockIds.Should().Equal(discuss1, discuss2);
+        session.ActiveReplyId.Should().BeNull();
     }
 }

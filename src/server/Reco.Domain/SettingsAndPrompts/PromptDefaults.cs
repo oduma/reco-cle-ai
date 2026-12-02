@@ -29,6 +29,20 @@ public static class PromptDefaults
         "\"title\", \"artist\", and optionally \"album\".\n" +
         "Return between {minTracks} and {maxTracks} tracks. Always return valid JSON and nothing else.";
 
+    /// <summary>
+    /// The JSON response format rules appended to a Discuss-mode prompt in place of
+    /// <see cref="ResponseFormatAppendix"/>: same schema, but the <c>tracks</c> array must stay empty.
+    /// Never stored, never shown to the user, and not part of <see cref="All"/>.
+    /// </summary>
+    public const string DiscussResponseFormatAppendix =
+        "\n\nFor each user request you must respond with a JSON object containing exactly two fields:\n" +
+        "- \"narrative\": your conversational reply. Wrap any track title and artist name you mention in **double asterisks** — " +
+        "for example: **Kind of Blue** by **Miles Davis**.\n" +
+        "- \"tracks\": always an empty array ([]).\n" +
+        "The user is in Discuss mode. Engage directly with their message and the active displayed recommendations. " +
+        "Do NOT recommend new songs and ALWAYS return an empty `tracks` array (`[]`). " +
+        "Always return valid JSON and nothing else.";
+
     /// <summary>The Musical Diary system instruction.</summary>
     public const string DiarySystemInstruction =
         "You are a lyrical diarist writing in the voice of the listener. " +

@@ -107,12 +107,15 @@ public sealed class AppDbContextModelTests : IAsyncLifetime
             [nameof(SessionEventEntity.ConversationBlock)] = "conversation_block",
             [nameof(SessionEventEntity.Mood)]              = "mood",
             [nameof(SessionEventEntity.PromptSetName)]     = "prompt_set_name",
+            [nameof(SessionEventEntity.ChatMode)]          = "chat_mode",
         });
         e.FindPrimaryKey()!.Properties.Select(p => p.Name).Should().Equal(nameof(SessionEventEntity.Id));
 
         e.FindProperty(nameof(SessionEventEntity.EventType))!.IsNullable.Should().BeFalse();
         e.FindProperty(nameof(SessionEventEntity.Timestamp))!.IsNullable.Should().BeFalse();
         e.FindProperty(nameof(SessionEventEntity.Content))!.IsNullable.Should().BeTrue();
+        e.FindProperty(nameof(SessionEventEntity.ChatMode))!.IsNullable.Should().BeTrue();
+        e.FindProperty(nameof(SessionEventEntity.ChatMode))!.GetDefaultValue().Should().BeNull();
 
         e.FindProperty(nameof(SessionEventEntity.UserLabel))!.GetDefaultValue().Should().Be("me");
         e.FindProperty(nameof(SessionEventEntity.IsActive))!.GetDefaultValue().Should().Be(1);
@@ -284,6 +287,42 @@ public sealed class AppDbContextModelTests : IAsyncLifetime
         set.UseSession.Should().Be(1);
     }
 
+    [Fact]
+    public void Model_HasNoPendingModelChanges()
+    {
+        using var db = CreateContext();
+
+        db.Database.HasPendingModelChanges().Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task Migrate_AddsSessionEventsChatModeAsNullableTextWithoutDefault()
+    {
+        await using (await CreateMigratedContextAsync()) { }
+
+        await using var conn = new SqliteConnection(ConnectionString);
+        await conn.OpenAsync();
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = "SELECT type, \"notnull\", dflt_value FROM pragma_table_info('session_events') WHERE name = 'chat_mode';";
+        await using var reader = await cmd.ExecuteReaderAsync();
+
+        (await reader.ReadAsync()).Should().BeTrue("session_events.chat_mode should exist");
+        reader.GetString(0).Should().Be("TEXT");
+        reader.GetInt64(1).Should().Be(0L, "chat_mode is nullable");
+        reader.IsDBNull(2).Should().BeTrue("chat_mode has no default");
+        (await reader.ReadAsync()).Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task Migrate_SessionEventInsertedWithoutChatMode_ReadsBackNull()
+    {
+        await using (await CreateMigratedContextAsync()) { }
+        await ExecuteAsync("INSERT INTO session_events (event_type, timestamp) VALUES ('ai-reply', '2026-12-01T10:00:00Z');");
+
+        await using var db = CreateContext();
+        (await db.SessionEvents.AsNoTracking().SingleAsync()).ChatMode.Should().BeNull();
+    }
+
     // ── SaveChanges round-trips (one per DbSet) ───────────────────────────────
 
     [Fact]
@@ -338,6 +377,7 @@ public sealed class AppDbContextModelTests : IAsyncLifetime
             ConversationBlock = 7,
             Mood              = "Noir",
             PromptSetName     = "Custom",
+            ChatMode          = "discuss",
         };
 
         await using (var db = await CreateMigratedContextAsync())

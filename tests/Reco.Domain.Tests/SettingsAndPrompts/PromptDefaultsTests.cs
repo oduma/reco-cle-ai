@@ -10,6 +10,7 @@ namespace Reco.Domain.Tests.SettingsAndPrompts;
 //       // tests/Reco.Api.Tests/Parity/DomainDefaultsParityTests.cs).
 //       public const string RecommendationInstruction;  // == legacy RecommendationInstruction
 //       public const string ResponseFormatAppendix;     // == legacy ResponseFormatAppendix (never stored in DB)
+//       public const string DiscussResponseFormatAppendix; // Epic #65 FR-2.6 verbatim (never stored, NOT in All)
 //       public const string DiarySystemInstruction;
 //       public const string SessionMemoryInstruction;
 //       public const string MoodAnnotationPoetic;   ... MoodAnnotationPsychedelic;   (8 constants)
@@ -33,6 +34,48 @@ public class PromptDefaultsTests
             "Return between {minTracks} and {maxTracks} tracks. Always return valid JSON and nothing else.";
 
         PromptDefaults.ResponseFormatAppendix.Should().Be(expected);
+    }
+
+    [Fact]
+    public void DiscussResponseFormatAppendix_IsVerbatimEpicText()
+    {
+        const string expected =
+            "\n\nFor each user request you must respond with a JSON object containing exactly two fields:\n" +
+            "- \"narrative\": your conversational reply. Wrap any track title and artist name you mention in **double asterisks** — " +
+            "for example: **Kind of Blue** by **Miles Davis**.\n" +
+            "- \"tracks\": always an empty array ([]).\n" +
+            "The user is in Discuss mode. Engage directly with their message and the active displayed recommendations. " +
+            "Do NOT recommend new songs and ALWAYS return an empty `tracks` array (`[]`). " +
+            "Always return valid JSON and nothing else.";
+
+        PromptDefaults.DiscussResponseFormatAppendix.Should().Be(expected);
+    }
+
+    [Fact]
+    public void DiscussResponseFormatAppendix_KeepsJsonSchemaAndDiscussDirective()
+    {
+        PromptDefaults.DiscussResponseFormatAppendix.Should()
+            .Contain("The user is in Discuss mode. Engage directly with their message and the active displayed recommendations. " +
+                     "Do NOT recommend new songs and ALWAYS return an empty `tracks` array (`[]`).")
+            .And.Contain("\"narrative\"")
+            .And.Contain("\"tracks\"")
+            .And.Contain("**double asterisks**")
+            .And.Contain("([])")
+            .And.EndWith("Always return valid JSON and nothing else.");
+    }
+
+    [Fact]
+    public void DiscussResponseFormatAppendix_HasNoTrackCountTokens()
+    {
+        PromptDefaults.DiscussResponseFormatAppendix.Should()
+            .NotContain("{minTracks}")
+            .And.NotContain("{maxTracks}");
+    }
+
+    [Fact]
+    public void All_DoesNotContainDiscussResponseFormatAppendix()
+    {
+        PromptDefaults.All.Values.Should().NotContain(PromptDefaults.DiscussResponseFormatAppendix);
     }
 
     [Theory]

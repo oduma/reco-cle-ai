@@ -26,6 +26,24 @@ public sealed class SessionHttpTests : HttpTestBase
         return (await ReadJsonAsync(response)).GetProperty("aiReplyEventId").GetInt32();
     }
 
+    /// <summary>Runs one Gemini-backed Discuss turn and returns its ai-reply event id.</summary>
+    private async Task<int> DiscussAsync(string prompt = "thoughts?")
+    {
+        Factory.Gemini.GetRecommendationAsync(default!, default!, default, default, default).ReturnsForAnyArgs(
+            new LlmRecommendationResult("Let's talk", [TrackIdentity.Create("Ignored", "Track")]));
+        var response = await PostJsonAsync("/api/recommendations", new { prompt, mode = "discuss" });
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var json = await ReadJsonAsync(response);
+        json.GetProperty("mode").GetString().Should().Be("discuss");
+        return json.GetProperty("aiReplyEventId").GetInt32();
+    }
+
+    private async Task<int?> ActiveReplyIdAsync()
+    {
+        var active = (await GetJsonAsync(HistoryUrl)).GetProperty("activeReplyId");
+        return active.ValueKind == JsonValueKind.Null ? null : active.GetInt32();
+    }
+
     private async Task<JsonElement> GetJsonAsync(string url)
     {
         var response = await Client.GetAsync(url);
@@ -143,11 +161,12 @@ public sealed class SessionHttpTests : HttpTestBase
         json.GetProperty("activeReplyId").GetInt32().Should().Be(replyId);
         var turns = json.GetProperty("turns").EnumerateArray().ToList();
         turns.Should().HaveCount(2);
-        PropertyNames(turns[0]).Should().Equal("role", "text", "timestamp", "eventId", "hasSuggestions", "mood");
+        PropertyNames(turns[0]).Should().Equal("role", "text", "timestamp", "eventId", "hasSuggestions", "mood", "mode");
         turns[0].GetProperty("role").GetString().Should().Be("user");
         turns[0].GetProperty("text").GetString().Should().Be("jazz");
         turns[0].GetProperty("mood").GetString().Should().Be("poetic");
         turns[0].GetProperty("hasSuggestions").GetBoolean().Should().BeFalse();
+        turns[0].GetProperty("mode").GetString().Should().Be("recommend");
         turns[1].GetProperty("role").GetString().Should().Be("model");
         turns[1].GetProperty("text").GetString().Should().Be("Here is jazz");
         turns[1].GetProperty("eventId").GetInt32().Should().Be(replyId);
@@ -203,5 +222,104 @@ public sealed class SessionHttpTests : HttpTestBase
         var response = await PostJsonAsync(ActiveReplyUrl, new { replyId = 4242 });
 
         (await ShouldBeErrorAsync(response, HttpStatusCode.NotFound)).Should().Be("Active AI reply 4242 not found.");
+    }
+
+    // ── chat mode (Epic #65 FR-7, AC-8, AC-9, AC-10) ─────────────────────────
+
+    [Fact]
+    public async Task ActiveReply_RecommendThenTwoDiscussTurns_StaysOnTheRecommendReply()
+    {
+        var recommendId = await RecommendAsync();
+        await DiscussAsync("first thoughts");
+        await DiscussAsync("second thoughts");
+
+        (await ActiveReplyIdAsync()).Should().Be(recommendId);
+    }
+
+    [Fact]
+    public async Task ActiveReply_RewoundToAnOlderRecommendReply_SurvivesADiscussTurn()
+    {
+        var older = await RecommendAsync("older");
+        await RecommendAsync("newer");
+        (await PostJsonAsync(ActiveReplyUrl, new { replyId = older })).StatusCode.Should().Be(HttpStatusCode.NoContent);
+
+        await DiscussAsync();
+
+        (await ActiveReplyIdAsync()).Should().Be(older);
+    }
+
+    [Fact]
+    public async Task ActiveReply_FreshPromptSetWithOnlyDiscussTurns_IsNull()
+    {
+        (await PostJsonAsync("/api/prompt-sets", new { name = "Talkative", useSession = true, recommendationPrompt = "x" }))
+            .StatusCode.Should().Be(HttpStatusCode.Created);
+        (await PutJsonAsync("/api/prompt-sets/active", new { name = "Talkative" })).IsSuccessStatusCode.Should().BeTrue();
+
+        await DiscussAsync("one");
+        await DiscussAsync("two");
+
+        var history = await GetJsonAsync(HistoryUrl);
+        history.GetProperty("turns").GetArrayLength().Should().Be(4);
+        history.GetProperty("activeReplyId").ValueKind.Should().Be(JsonValueKind.Null);
+    }
+
+    [Fact]
+    public async Task GetHistory_TurnsCarryTheirMode_AndHasSuggestionsOnlyForTheRecommendBatch()
+    {
+        var recommendId = await RecommendAsync("jazz");
+        var discussId = await DiscussAsync("why jazz?");
+
+        var turns = (await GetJsonAsync(HistoryUrl)).GetProperty("turns").EnumerateArray().ToList();
+
+        turns.Select(t => t.GetProperty("mode").GetString()).Should().Equal("recommend", "recommend", "discuss", "discuss");
+        turns.Select(t => t.GetProperty("role").GetString()).Should().Equal("user", "model", "user", "model");
+        turns[1].GetProperty("eventId").GetInt32().Should().Be(recommendId);
+        turns[1].GetProperty("hasSuggestions").GetBoolean().Should().BeTrue();
+        turns[3].GetProperty("eventId").GetInt32().Should().Be(discussId);
+        turns[3].GetProperty("hasSuggestions").GetBoolean().Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task GetHistory_LegacyRowsWithANullChatMode_AreReportedAsRecommend()
+    {
+        await DiscussAsync("legacy");
+        (await Factory.QueryAsync(db => db.SessionEvents.AsNoTracking().Select(e => e.ChatMode).ToListAsync()))
+            .Should().OnlyContain(m => m == "discuss");
+        await Factory.SeedAsync(db =>
+        {
+            foreach (var e in db.SessionEvents)
+            {
+                e.ChatMode = null;
+            }
+        });
+
+        var turns = (await GetJsonAsync(HistoryUrl)).GetProperty("turns").EnumerateArray().ToList();
+
+        turns.Should().HaveCount(2);
+        turns.Select(t => t.GetProperty("mode").GetString()).Should().Equal("recommend", "recommend");
+    }
+
+    [Fact]
+    public async Task SessionMemory_MixedModes_EvictOldestFirstAcrossModes()
+    {
+        (await PutJsonAsync("/api/settings", new { settings = new Dictionary<string, string?> { ["SESSION_MEMORY_SIZE"] = "2" } }))
+            .IsSuccessStatusCode.Should().BeTrue();
+
+        await RecommendAsync("r1");
+        await DiscussAsync("d1");
+        await RecommendAsync("r2");
+        await DiscussAsync("d2");
+
+        var turns = (await GetJsonAsync(HistoryUrl)).GetProperty("turns").EnumerateArray().ToList();
+        turns.Where(t => t.GetProperty("role").GetString() == "user").Select(t => t.GetProperty("text").GetString())
+            .Should().Equal("r2", "d2");
+        turns.Select(t => t.GetProperty("mode").GetString()).Should().Equal("recommend", "recommend", "discuss", "discuss");
+        (await GetJsonAsync(MemoryUrl)).GetProperty("used").GetInt32().Should().Be(2);
+
+        await RecommendAsync("r3");
+
+        turns = (await GetJsonAsync(HistoryUrl)).GetProperty("turns").EnumerateArray().ToList();
+        turns.Where(t => t.GetProperty("role").GetString() == "user").Select(t => t.GetProperty("text").GetString())
+            .Should().Equal("d2", "r3");
     }
 }

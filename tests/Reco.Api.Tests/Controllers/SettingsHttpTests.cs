@@ -2,7 +2,10 @@
 
 using System.Net;
 using System.Text.Json;
+using MediatR;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Reco.Application.SettingsAndPrompts.Settings;
 
 namespace Reco.Api.Tests.Controllers;
 
@@ -112,5 +115,47 @@ public sealed class SettingsHttpTests : HttpTestBase
 
         await ShouldBeErrorAsync(response, HttpStatusCode.BadRequest);
         (await GetSettingsAsync()).Should().Contain("GEMINI_MODEL", "gemini-2.5-pro");
+    }
+
+    // ── Epic #65 FR-3: AUTO_SWITCH_TO_DISCUSS_AFTER_RECOMMENDATIONS ──────────────
+
+    private const string AutoSwitchKey = "AUTO_SWITCH_TO_DISCUSS_AFTER_RECOMMENDATIONS";
+
+    [Fact]
+    public async Task GetDefaults_IncludesAutoSwitchToDiscuss_False()
+    {
+        var response = await Client.GetAsync("/api/settings/defaults");
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var json = await ReadJsonAsync(response);
+        json.GetProperty(AutoSwitchKey).GetString().Should().Be("false");
+    }
+
+    [Fact]
+    public async Task Get_FirstRun_ReturnsAutoSwitchToDiscuss_False()
+    {
+        (await GetSettingsAsync()).Should().Contain(AutoSwitchKey, "false");
+    }
+
+    [Fact]
+    public async Task Put_AutoSwitchToDiscussTrue_IsReturnedAndSurvivesReseeding()
+    {
+        var response = await PutJsonAsync("/api/settings", new
+        {
+            settings = new Dictionary<string, string?> { [AutoSwitchKey] = "true" },
+        });
+        response.StatusCode.Should().Be(HttpStatusCode.NoContent);
+        (await GetSettingsAsync()).Should().Contain(AutoSwitchKey, "true");
+
+        // Same command Program.cs sends at startup: upserts defaults, inserts only missing settings.
+        await using (var scope = Factory.Services.CreateAsyncScope())
+        {
+            await scope.ServiceProvider.GetRequiredService<ISender>()
+                .Send(new SeedApplicationSettingsCommand(new Dictionary<string, string?>()));
+        }
+
+        (await GetSettingsAsync()).Should().Contain(AutoSwitchKey, "true");
+        var defaults = await ReadJsonAsync(await Client.GetAsync("/api/settings/defaults"));
+        defaults.GetProperty(AutoSwitchKey).GetString().Should().Be("false");
     }
 }
