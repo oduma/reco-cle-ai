@@ -1429,6 +1429,204 @@ describe('ChatComponent (Smart Container)', () => {
       await create();
       expect(messageList().messages().map(m => m.mode)).toEqual(['recommend', 'recommend', 'discuss', 'discuss']);
     });
+
+    // ── AC-7 auto-switch to Discuss ────────────────────────────────────────────
+
+    describe('AC-7 auto-switch to discuss after recommendations', () => {
+      const AUTO_ON  = { settings: [{ key: 'AUTO_SWITCH_TO_DISCUSS_AFTER_RECOMMENDATIONS', value: 'true' }] } as SettingsResponse;
+      const AUTO_OFF = { settings: [{ key: 'AUTO_SWITCH_TO_DISCUSS_AFTER_RECOMMENDATIONS', value: 'false' }] } as SettingsResponse;
+
+      it('setting true + non-empty recommend reply flips mode() and the toggle to discuss', async () => {
+        settingsStub.getSettings.mockReturnValue(of(AUTO_ON));
+        await create();
+        await submit('jazz');
+        expect(comp().mode()).toBe('recommend');
+        await respond(reco({ suggestions: [TRACK_A] }));
+        expect(comp().mode()).toBe('discuss');
+        expect(promptInput().mode()).toBe('discuss');
+      });
+
+      it.each([
+        ['false', () => of(AUTO_OFF)],
+        ['absent', () => of({ settings: [{ key: 'USE_USER_LOCATION', value: 'true' }] } as SettingsResponse)],
+        ['null', () => of({ settings: [{ key: 'AUTO_SWITCH_TO_DISCUSS_AFTER_RECOMMENDATIONS', value: null }] } as SettingsResponse)],
+        ['a GET error', () => throwError(() => new Error('boom'))],
+      ])('setting %s keeps mode recommend after a non-empty reply', async (_label, settings) => {
+        settingsStub.getSettings.mockReturnValue(settings());
+        await create();
+        await submit('jazz');
+        await respond(reco({ suggestions: [TRACK_A] }));
+        expect(comp().mode()).toBe('recommend');
+      });
+
+      it('does not flip on empty suggestions', async () => {
+        settingsStub.getSettings.mockReturnValue(of(AUTO_ON));
+        await create();
+        await submit('jazz');
+        await respond(reco({ suggestions: [] }));
+        expect(comp().mode()).toBe('recommend');
+      });
+
+      it('does not flip on a recommend error', async () => {
+        settingsStub.getSettings.mockReturnValue(of(AUTO_ON));
+        await create();
+        await submit('jazz');
+        await fail(500, null);
+        expect(comp().mode()).toBe('recommend');
+      });
+
+      it('does not flip when the response mode is discuss', async () => {
+        settingsStub.getSettings.mockReturnValue(of(AUTO_ON));
+        await create();
+        await submit('jazz');
+        await respond(reco({ suggestions: [TRACK_A], mode: 'discuss' }));
+        expect(comp().mode()).toBe('recommend');
+      });
+
+      it('does not flip on hydration or rewind', async () => {
+        settingsStub.getSettings.mockReturnValue(of(AUTO_ON));
+        sessionStub.getHistory.mockReturnValue(of(POPULATED_HISTORY));
+        await create();
+        expect(comp().activeReplyId()).toBe(4);
+        expect(comp().suggestions()).toEqual([TRACK_B]);
+        expect(comp().mode()).toBe('recommend');
+
+        sessionStub.getEnrichedSuggestions.mockReturnValue(of({ suggestions: [TRACK_A], message: null }));
+        messageList().activateReply.emit(2);
+        await settle();
+        expect(comp().activeReplyId()).toBe(2);
+        expect(comp().suggestions()).toEqual([TRACK_A]);
+        expect(comp().mode()).toBe('recommend');
+      });
+
+      it('reloads the setting after the settings modal closes with a truthy save', async () => {
+        settingsStub.getSettings.mockReturnValue(of(AUTO_OFF));
+        await create();
+        settingsStub.getSettings.mockReturnValue(of(AUTO_ON));
+        dialogCloseResult = true;
+        header().openSettingsClicked.emit();
+        await settle();
+        expect(settingsStub.getSettings).toHaveBeenCalledTimes(2);
+
+        await submit('jazz');
+        await respond(reco({ suggestions: [TRACK_A] }));
+        expect(comp().mode()).toBe('discuss');
+      });
+
+      it('does not reload the setting on a falsy modal close', async () => {
+        settingsStub.getSettings.mockReturnValue(of(AUTO_OFF));
+        await create();
+        settingsStub.getSettings.mockReturnValue(of(AUTO_ON));
+        dialogCloseResult = false;
+        header().openSettingsClicked.emit();
+        await settle();
+        expect(settingsStub.getSettings).toHaveBeenCalledTimes(1);
+
+        await submit('jazz');
+        await respond(reco({ suggestions: [TRACK_A] }));
+        expect(comp().mode()).toBe('recommend');
+      });
+    });
+
+    // ── FR-3.4 prompt-set switch resets mode ───────────────────────────────────
+
+    describe('prompt-set switch and mode', () => {
+      it.each([['Solo'], ['Default']])('resets mode to recommend after switching to %s succeeds', async name => {
+        await create();
+        await switchMode('discuss');
+        header().promptSetChanged.emit(name);
+        await settle();
+        expect(promptSetStub.setActive).toHaveBeenCalledWith(name);
+        expect(comp().mode()).toBe('recommend');
+        expect(promptInput().mode()).toBe('recommend');
+      });
+
+      it('keeps the current mode when setActive fails', async () => {
+        await create();
+        await switchMode('discuss');
+        promptSetStub.setActive.mockReturnValue(throwError(() => new Error('nope')));
+        header().promptSetChanged.emit('Solo');
+        await settle();
+        expect(comp().mode()).toBe('discuss');
+        expect(promptInput().mode()).toBe('discuss');
+      });
+    });
+
+    // ── AC-9 mood re-send preserves the original turn's mode ───────────────────
+
+    describe('AC-9 mood re-send mode', () => {
+      it('recommend bubble re-sends as recommend (activeTracks null) while the toggle is on discuss', async () => {
+        settingsStub.getSettings.mockReturnValue(of({
+          settings: [{ key: 'AUTO_SWITCH_TO_DISCUSS_AFTER_RECOMMENDATIONS', value: 'true' }],
+        } as SettingsResponse));
+        await create();
+        await submit('jazz');
+        await respond(reco({ suggestions: [TRACK_A] }));
+        expect(comp().mode()).toBe('discuss');
+
+        const userMsg = messageList().messages()[0];
+        messageList().moodSelected.emit({ mood: 'poetic', message: userMsg });
+        await settle();
+
+        expect(lastCallArgs()).toEqual(['jazz', 'gemini', 'poetic', null, null, 'Default', 'recommend', null]);
+        expect(messageList().messages().at(-1)).toEqual(expect.objectContaining({ role: 'user', mood: 'poetic', mode: 'recommend' }));
+        expect(comp().suggestionsLoading()).toBe(true);
+        // the toggle itself is not changed by a re-send
+        expect(comp().mode()).toBe('discuss');
+        await respond(reco({ suggestions: [TRACK_B] }));
+      });
+
+      it('discuss bubble re-sends as discuss with activeTracks and a frozen panel while the toggle is on recommend', async () => {
+        await create();
+        await seedCards();
+        await switchMode('discuss');
+        await submit('why these?');
+        await respond(reco({ mode: 'discuss', suggestions: [], aiReplyEventId: 11 }));
+        await switchMode('recommend');
+
+        const discussMsg = messageList().messages()[2];
+        expect(discussMsg.mode).toBe('discuss');
+        messageList().moodSelected.emit({ mood: 'noir', message: discussMsg });
+        await settle();
+
+        expect(lastCallArgs()).toEqual([
+          'why these?', 'gemini', 'noir', null, null, 'Default', 'discuss',
+          [
+            { title: 'Blue in Green', artist: 'Miles Davis', album: 'Kind of Blue' },
+            { title: 'Naima', artist: 'John Coltrane', album: null },
+          ],
+        ]);
+        expect(panelSnapshot()).toEqual(FROZEN_CARDS);
+        await respond(reco({ mode: 'discuss', suggestions: [TRACK_B], aiReplyEventId: 13 }));
+        expect(panelSnapshot()).toEqual(FROZEN_CARDS);
+        expect(comp().mode()).toBe('recommend');
+      });
+
+      it('a bubble without a mode falls back to the current toggle mode', async () => {
+        await create();
+        await switchMode('discuss');
+        const legacy: ChatMessage = { role: 'user', text: 'legacy', timestamp: new Date(), mood: 'normal' };
+        messageList().moodSelected.emit({ mood: 'humorous', message: legacy });
+        await settle();
+        expect(lastCallArgs()).toEqual(['legacy', 'gemini', 'humorous', null, null, 'Default', 'discuss', null]);
+        await respond(reco({ mode: 'discuss', suggestions: [] }));
+      });
+
+      it('same-mood and loading guards still return early for a moded bubble', async () => {
+        await create();
+        await switchMode('discuss');
+        await submit('hi');
+        const msg = messageList().messages()[0];
+        messageList().moodSelected.emit({ mood: 'poetic', message: msg }); // loading guard
+        await settle();
+        expect(recommendationStub.getRecommendations).toHaveBeenCalledTimes(1);
+        await respond(reco({ mode: 'discuss', suggestions: [] }));
+
+        messageList().moodSelected.emit({ mood: 'normal', message: msg }); // same-mood guard
+        await settle();
+        expect(recommendationStub.getRecommendations).toHaveBeenCalledTimes(1);
+      });
+    });
   });
 
   // ── Divider drag ────────────────────────────────────────────────────────────

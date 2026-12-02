@@ -83,6 +83,7 @@ export class ChatComponent implements OnInit, OnDestroy {
 
   private useLocation = signal(false);
   private useWeather  = signal(false);
+  private autoSwitchToDiscuss = signal(false);
 
   protected memoryUsed  = signal(0);
   protected memoryTotal = signal(25);
@@ -178,6 +179,7 @@ export class ChatComponent implements OnInit, OnDestroy {
           resp.settings.find(s => s.key === key)?.value ?? 'false';
         this.useLocation.set(find('USE_USER_LOCATION') === 'true');
         this.useWeather.set(find('USE_CURRENT_WEATHER') === 'true');
+        this.autoSwitchToDiscuss.set(find('AUTO_SWITCH_TO_DISCUSS_AFTER_RECOMMENDATIONS') === 'true');
       },
       error: () => {},
     });
@@ -226,6 +228,7 @@ export class ChatComponent implements OnInit, OnDestroy {
     this.suggestionsError.set(false);
     this.suggestionsMessage.set(null);
     this.activeReplyId.set(null);
+    this.mode.set('recommend');
 
     if (!ps || !ps.useSession) {
       this.memoryUsed.set(0);
@@ -275,7 +278,9 @@ export class ChatComponent implements OnInit, OnDestroy {
   protected onMoodSelected(mood: Mood, msg: ChatMessage): void {
     if (mood === (msg.mood ?? 'normal')) return;
     if (this.loading()) return;
-    this._executeRequest(msg.text, mood, this.mode());
+    // Re-run the turn in its original mode, not whatever the toggle shows now
+    const requestMode: ChatMode = msg.mode ?? this.mode();
+    this._executeRequest(msg.text, mood, requestMode);
   }
 
   /**
@@ -331,6 +336,7 @@ export class ChatComponent implements OnInit, OnDestroy {
               this.activeReplyId.set(response.aiReplyEventId);
               this.suggestions.set(response.suggestions);
               this.suggestionsMessage.set(response.message);
+              if (this.autoSwitchToDiscuss() && response.mode !== 'discuss') this.mode.set('discuss');
             } else {
               this.hasSuggestions.set(hadSuggestions);
             }
