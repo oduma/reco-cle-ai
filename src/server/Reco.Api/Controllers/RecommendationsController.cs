@@ -125,6 +125,8 @@ public partial class RecommendationsController(ISender sender, ILogger<Recommend
         return collapsed.Length > MaxActiveTrackFieldLength ? collapsed[..MaxActiveTrackFieldLength] : collapsed;
     }
 
-    [GeneratedRegex(@"[\p{C}\s]+")]
+    // Control, format and line/paragraph separators plus whitespace; not \p{C} as a whole, whose surrogate
+    // category would blank out emoji and other non-BMP characters in real titles.
+    [GeneratedRegex(@"[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\s]+")]
     private static partial Regex ControlOrWhitespaceRun();
 }
