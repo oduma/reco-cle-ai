@@ -264,6 +264,94 @@ describe('MessageListComponent', () => {
       const groups = modelGroups();
       expect(groups.map(g => !!g.querySelector('.rewind-btn'))).toEqual([true, false, false, false]);
     });
+
+    describe('canRewind truth table', () => {
+      const hasRewind = (g: HTMLElement) => ({
+        btn: !!g.querySelector('.rewind-btn'),
+        cls: bubbleIn(g).classList.contains('message-bubble--has-rewind'),
+      });
+
+      it('shows rewind when all conditions hold (explicit recommend mode)', async () => {
+        await setup({
+          messages: [model('r', { eventId: 5, hasSuggestions: true, mode: 'recommend' })],
+          activeReplyId: 99,
+        });
+        expect(hasRewind(modelGroups()[0])).toEqual({ btn: true, cls: true });
+      });
+
+      const negatives: [string, ChatMessage, number | null][] = [
+        ['hasSuggestions is false', model('x', { eventId: 5, hasSuggestions: false, mode: 'recommend' }), 99],
+        ['hasSuggestions is undefined', model('x', { eventId: 5, mode: 'recommend' }), 99],
+        ['mode is discuss even with suggestions', model('x', { eventId: 5, hasSuggestions: true, mode: 'discuss' }), 99],
+        ['eventId is undefined', model('x', { hasSuggestions: true, mode: 'recommend' }), 99],
+        ['eventId is the active reply', model('x', { eventId: 5, hasSuggestions: true, mode: 'recommend' }), 5],
+      ];
+
+      for (const [label, msg, activeReplyId] of negatives) {
+        it(`hides rewind when ${label}`, async () => {
+          await setup({ messages: [msg], activeReplyId });
+          expect(hasRewind(modelGroups()[0])).toEqual({ btn: false, cls: false });
+        });
+      }
+
+      it('still emits activateReply when rewind is clicked on a recommend reply', async () => {
+        await setup({
+          messages: [
+            model('d', { eventId: 4, hasSuggestions: true, mode: 'discuss' }),
+            model('r', { eventId: 7, hasSuggestions: true, mode: 'recommend' }),
+          ],
+          activeReplyId: null,
+        });
+        const emitted: number[] = [];
+        fixture.componentInstance.activateReply.subscribe(v => emitted.push(v));
+        expect(modelGroups()[0].querySelector('.rewind-btn')).toBeNull();
+        (modelGroups()[1].querySelector('.rewind-btn') as HTMLButtonElement).click();
+        expect(emitted).toEqual([7]);
+      });
+    });
+  });
+
+  // ── Mode badges ─────────────────────────────────────────────────────────────
+
+  describe('mode badges', () => {
+    const badgeIn = (g: HTMLElement) => bubbleIn(g).querySelector<HTMLElement>('.mode-badge');
+
+    it('shows a Recommend badge for mode recommend', async () => {
+      await setup({ messages: [model('r', { mode: 'recommend' })] });
+      const badge = badgeIn(modelGroups()[0])!;
+      expect(badge.classList).toContain('mode-badge--recommend');
+      expect(badge.classList).not.toContain('mode-badge--discuss');
+      expect(badge.textContent!.trim()).toBe('Recommend');
+    });
+
+    it('shows a Discuss badge for mode discuss', async () => {
+      await setup({ messages: [model('d', { mode: 'discuss' })] });
+      const badge = badgeIn(modelGroups()[0])!;
+      expect(badge.classList).toContain('mode-badge--discuss');
+      expect(badge.classList).not.toContain('mode-badge--recommend');
+      expect(badge.textContent!.trim()).toBe('Discuss');
+    });
+
+    it('defaults to the Recommend badge when mode is undefined', async () => {
+      await setup({ messages: [model('legacy')] });
+      const badge = badgeIn(modelGroups()[0])!;
+      expect(badge.classList).toContain('mode-badge--recommend');
+      expect(badge.textContent!.trim()).toBe('Recommend');
+    });
+
+    it('places the badge as the first child of the model bubble', async () => {
+      await setup({ messages: [model('r', { mode: 'discuss', eventId: 1, hasSuggestions: true })] });
+      expect(bubbleIn(modelGroups()[0]).firstElementChild!.classList).toContain('mode-badge');
+    });
+
+    it('renders exactly one badge per model bubble and none on user bubbles', async () => {
+      await setup({
+        messages: [user('q', { mode: 'discuss' }), model('a', { mode: 'discuss' }), user('q2'), model('b')],
+      });
+      expect(el.querySelectorAll('.message--user .mode-badge').length).toBe(0);
+      expect(el.querySelectorAll('.message--model .mode-badge').length).toBe(2);
+      expect(el.querySelectorAll('.message--user .mood-badge').length).toBe(2);
+    });
   });
 
   // ── Timestamps ──────────────────────────────────────────────────────────────

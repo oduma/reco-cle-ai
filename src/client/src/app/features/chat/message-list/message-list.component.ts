@@ -94,6 +94,18 @@ export class MessageListComponent implements AfterViewInit, AfterViewChecked, On
     this.resizeObserver?.disconnect();
   }
 
+  protected isDiscuss(msg: ChatMessage): boolean {
+    return msg.mode === 'discuss';
+  }
+
+  /** Rewind only applies to Recommend replies that produced suggestions and aren't already active. */
+  protected canRewind(msg: ChatMessage): boolean {
+    return Boolean(msg.hasSuggestions)
+      && !this.isDiscuss(msg)
+      && msg.eventId !== undefined
+      && msg.eventId !== this.activeReplyId();
+  }
+
   protected isTruncated(index: number): boolean {
     return this.truncatedBubbles().has(index) && !this.expandedBubbles().has(index);
   }
