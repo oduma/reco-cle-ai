@@ -18,7 +18,7 @@ import { Provider } from '../../core/services/recommendation.service';
 export interface SettingField {
   key: string;
   label: string;
-  type: 'text' | 'password' | 'number' | 'textarea';
+  type: 'text' | 'password' | 'number' | 'textarea' | 'checkbox';
   /** Descriptive placeholder shown when no API default exists for this key. */
   placeholder?: string;
   /** True for API keys / secrets: no reset button, no default value. */
@@ -71,6 +71,7 @@ export const SETTINGS_GROUPS: SettingsGroup[] = [
       { key: 'RECOMMENDATION_MAX_TRACKS',               label: 'Max tracks',             type: 'number' },
       { key: 'RECOMMENDATION_SUGGESTION_CACHE_MINUTES', label: 'Suggestion cache (min)', type: 'number' },
       { key: 'RECOMMENDATION_HISTORY_MAX_ROWS',         label: 'History cap (rows)',     type: 'number' },
+      { key: 'AUTO_SWITCH_TO_DISCUSS_AFTER_RECOMMENDATIONS', label: 'Auto-switch to Discuss mode after recommendations load', type: 'checkbox' },
     ],
   },
   {
@@ -109,6 +110,11 @@ export const SETTINGS_GROUPS: SettingsGroup[] = [
 ];
 
 const PROVIDER_KEY = 'reco-provider';
+
+/** Keys of all boolean (checkbox) settings; stored in the DB as "true"/"false". */
+const CHECKBOX_KEYS: ReadonlySet<string> = new Set(
+  SETTINGS_GROUPS.flatMap(g => g.fields).filter(f => f.type === 'checkbox').map(f => f.key),
+);
 
 @Component({
   selector: 'app-settings-modal',
@@ -167,10 +173,10 @@ export class SettingsModalComponent implements OnInit {
   ) {}
 
   ngOnInit(): void {
-    const controls: Record<string, string> = {};
+    const controls: Record<string, string | boolean> = {};
     for (const group of SETTINGS_GROUPS) {
       for (const field of group.fields) {
-        controls[field.key] = '';
+        controls[field.key] = field.type === 'checkbox' ? false : '';
       }
     }
     this.form = this.fb.group(controls);
@@ -184,8 +190,14 @@ export class SettingsModalComponent implements OnInit {
     }).subscribe({
       next: ({ settings, defaults }) => {
         this.defaults.set(defaults);
+        // Checkboxes start from the API default; a stored non-null value overrides it below.
+        for (const key of CHECKBOX_KEYS) {
+          this.form.get(key)?.setValue(defaults[key] === 'true');
+        }
         for (const entry of settings.settings) {
-          if (this.form.contains(entry.key)) {
+          if (CHECKBOX_KEYS.has(entry.key)) {
+            if (entry.value !== null) this.form.get(entry.key)?.setValue(entry.value === 'true');
+          } else if (this.form.contains(entry.key)) {
             this.form.get(entry.key)?.setValue(entry.value ?? '');
           }
           if (entry.key === 'USE_USER_LOCATION')   this.useLocation.set(entry.value === 'true');
@@ -233,7 +245,7 @@ export class SettingsModalComponent implements OnInit {
   protected resetField(key: string): void {
     const def = this.defaults()[key];
     if (def !== undefined) {
-      this.form.get(key)?.setValue(def);
+      this.form.get(key)?.setValue(CHECKBOX_KEYS.has(key) ? def === 'true' : def);
     }
   }
 
@@ -310,9 +322,14 @@ export class SettingsModalComponent implements OnInit {
     this.saveError.set(null);
 
     const payload: Record<string, string | null> = {};
-    const raw = this.form.value as Record<string, string>;
+    const raw = this.form.value as Record<string, string | boolean>;
     for (const key of Object.keys(raw)) {
-      payload[key] = raw[key].trim() === '' ? null : raw[key].trim();
+      const value = raw[key];
+      if (typeof value === 'boolean') {
+        payload[key] = value ? 'true' : 'false';
+      } else {
+        payload[key] = value.trim() === '' ? null : value.trim();
+      }
     }
 
     // Environmental context toggles — always stored as explicit "true"/"false"
