@@ -4,11 +4,13 @@
 //       string? FilePath, double? DurationSeconds, string? AlbumArtUrl)
 //   sealed record TrackEnrichmentResult(IReadOnlyList<EnrichedTrack> Tracks, bool LibraryUnavailable)
 //       const LibraryUnavailableMessage
-//   sealed class TrackEnricher(IClementineLibraryGateway, ILastFmGateway, IAppSettingsReader)
+//   sealed class TrackEnricher(IClementineLibraryGateway, IAlbumArtGateway, IAppSettingsReader)   (Epic #83 FR-3.2)
 //     MatchAsync        - library match via TrackMatchingPolicy.IsMatch at CLEMENTINE_MATCH_THRESHOLD
 //                         (default 0.75; outside [0, 1] or NaN -> 0.75). Any non-cancellation failure ->
 //                         all discovery + LibraryUnavailable. Cancellation propagates.
-//     AddAlbumArtAsync  - Last.fm art for every track, in parallel (Task.WhenAll), order preserved.
+//     AddAlbumArtAsync  - empty -> [] without calling the gateway; otherwise ONE batch call to
+//                         IAlbumArtGateway.GetAlbumArtUrlsAsync with the identities in order, URLs mapped
+//                         back in order (nulls preserved). Caller cancellation propagates.
 //     EnrichAsync       - MatchAsync then AddAlbumArtAsync.
 // -----------------------------------------------------------------------------
 using Reco.Application.LibraryIntegration.Abstractions;
@@ -26,7 +28,7 @@ public class TrackEnricherTests
     private static readonly SettingKey ThresholdKey = SettingKey.Create(AppSettingKeys.ClementineMatchThreshold);
 
     private readonly IClementineLibraryGateway _library = Substitute.For<IClementineLibraryGateway>();
-    private readonly ILastFmGateway _lastFm = Substitute.For<ILastFmGateway>();
+    private readonly IAlbumArtGateway _albumArt = Substitute.For<IAlbumArtGateway>();
     private readonly IAppSettingsReader _settings = Substitute.For<IAppSettingsReader>();
 
     public TrackEnricherTests()
@@ -45,7 +47,7 @@ public class TrackEnricherTests
         result.Tracks.Should().BeEmpty();
         result.LibraryUnavailable.Should().BeFalse();
         await _library.DidNotReceiveWithAnyArgs().LoadInventoryAsync(default);
-        await _lastFm.DidNotReceiveWithAnyArgs().GetAlbumArtUrlAsync(default!, default);
+        await _albumArt.DidNotReceiveWithAnyArgs().GetAlbumArtUrlsAsync(default!, default);
     }
 
     [Fact]
@@ -54,7 +56,7 @@ public class TrackEnricherTests
         var result = await CreateEnricher().AddAlbumArtAsync([]);
 
         result.Should().BeEmpty();
-        await _lastFm.DidNotReceiveWithAnyArgs().GetAlbumArtUrlAsync(default!, default);
+        await _albumArt.DidNotReceiveWithAnyArgs().GetAlbumArtUrlsAsync(default!, default);
     }
 
     // ── Matching ──────────────────────────────────────────────────────────
@@ -259,7 +261,7 @@ public class TrackEnricherTests
         var act = () => CreateEnricher().EnrichAsync([Track("So What", "Miles Davis")]);
 
         await act.Should().ThrowAsync<OperationCanceledException>();
-        await _lastFm.DidNotReceiveWithAnyArgs().GetAlbumArtUrlAsync(default!, default);
+        await _albumArt.DidNotReceiveWithAnyArgs().GetAlbumArtUrlsAsync(default!, default);
     }
 
     [Fact]
@@ -272,58 +274,60 @@ public class TrackEnricherTests
     // ── Album art ─────────────────────────────────────────────────────────
 
     [Fact]
-    public async Task AddAlbumArtAsync_SetsArtUrlOrNullPerTrackInOrder()
+    public async Task AddAlbumArtAsync_CallsGatewayOnceWithIdentitiesInOrder_AndMapsUrlsInOrder()
     {
-        _lastFm.GetAlbumArtUrlAsync(Track("So What", "Miles Davis", "Kind of Blue"), Arg.Any<CancellationToken>())
-            .Returns("https://art/so-what.jpg");
-        _lastFm.GetAlbumArtUrlAsync(Track("Naima", "John Coltrane"), Arg.Any<CancellationToken>())
-            .Returns((string?)null);
+        GivenArt("https://art/so-what.jpg", null, "https://art/blue.jpg");
         var so = new EnrichedTrack("So What", "Miles Davis", "Kind of Blue", true, "/m/so.flac", 545, null);
         var naima = new EnrichedTrack("Naima", "John Coltrane", null, false, null, null, null);
+        var blue = new EnrichedTrack("Blue in Green", "Miles Davis", "Kind of Blue", false, null, null, null);
 
-        var result = await CreateEnricher().AddAlbumArtAsync([so, naima]);
+        var result = await CreateEnricher().AddAlbumArtAsync([so, naima, blue]);
 
         result.Should().Equal(
             so with { AlbumArtUrl = "https://art/so-what.jpg" },
-            naima with { AlbumArtUrl = null });
+            naima with { AlbumArtUrl = null },
+            blue with { AlbumArtUrl = "https://art/blue.jpg" });
+        SingleBatchRequested().Should().Equal(
+            Track("So What", "Miles Davis", "Kind of Blue"),
+            Track("Naima", "John Coltrane"),
+            Track("Blue in Green", "Miles Davis", "Kind of Blue"));
     }
 
     [Fact]
-    public async Task AddAlbumArtAsync_FetchesInParallelAndForwardsCancellationToken()
+    public async Task AddAlbumArtAsync_AllNullUrls_ArePreserved()
+    {
+        GivenArt(null, null);
+        var one = new EnrichedTrack("One", "Artist", null, false, null, null, "stale");
+        var two = new EnrichedTrack("Two", "Artist", null, false, null, null, null);
+
+        var result = await CreateEnricher().AddAlbumArtAsync([one, two]);
+
+        result.Select(t => t.AlbumArtUrl).Should().Equal(null, null);
+    }
+
+    [Fact]
+    public async Task AddAlbumArtAsync_ForwardsCancellationToken()
     {
         using var cts = new CancellationTokenSource();
-        var first = new TaskCompletionSource<string?>();
-        var second = new TaskCompletionSource<string?>();
-        _lastFm.GetAlbumArtUrlAsync(Track("One", "Artist"), cts.Token).Returns(first.Task);
-        _lastFm.GetAlbumArtUrlAsync(Track("Two", "Artist"), cts.Token).Returns(second.Task);
+        GivenArt("https://art/one.jpg");
 
-        var pending = CreateEnricher().AddAlbumArtAsync(
-        [
-            new EnrichedTrack("One", "Artist", null, false, null, null, null),
-            new EnrichedTrack("Two", "Artist", null, false, null, null, null),
-        ], cts.Token);
+        await CreateEnricher().AddAlbumArtAsync([new EnrichedTrack("One", "Artist", null, false, null, null, null)], cts.Token);
 
-        // Both lookups are in flight before either completes.
-        await _lastFm.Received(1).GetAlbumArtUrlAsync(Track("One", "Artist"), cts.Token);
-        await _lastFm.Received(1).GetAlbumArtUrlAsync(Track("Two", "Artist"), cts.Token);
-        pending.IsCompleted.Should().BeFalse();
-
-        second.SetResult("https://art/two.jpg");
-        first.SetResult("https://art/one.jpg");
-        var result = await pending;
-
-        result.Select(t => t.AlbumArtUrl).Should().Equal("https://art/one.jpg", "https://art/two.jpg");
+        await _albumArt.Received(1).GetAlbumArtUrlsAsync(Arg.Any<IReadOnlyList<TrackIdentity>>(), cts.Token);
     }
 
     [Fact]
     public async Task AddAlbumArtAsync_Cancellation_Propagates()
     {
-        _lastFm.GetAlbumArtUrlAsync(Arg.Any<TrackIdentity>(), Arg.Any<CancellationToken>())
-            .Returns<string?>(_ => throw new OperationCanceledException());
+        using var cts = new CancellationTokenSource();
+        await cts.CancelAsync();
+        _albumArt.GetAlbumArtUrlsAsync(Arg.Any<IReadOnlyList<TrackIdentity>>(), cts.Token)
+            .Returns<IReadOnlyList<string?>>(_ => throw new OperationCanceledException(cts.Token));
 
-        var act = () => CreateEnricher().AddAlbumArtAsync([new EnrichedTrack("One", "Artist", null, false, null, null, null)]);
+        var act = () => CreateEnricher().AddAlbumArtAsync(
+            [new EnrichedTrack("One", "Artist", null, false, null, null, null)], cts.Token);
 
-        await act.Should().ThrowAsync<OperationCanceledException>();
+        (await act.Should().ThrowAsync<OperationCanceledException>()).Which.CancellationToken.Should().Be(cts.Token);
     }
 
     // ── End to end ────────────────────────────────────────────────────────
@@ -332,10 +336,7 @@ public class TrackEnricherTests
     public async Task EnrichAsync_MatchesThenAddsAlbumArt()
     {
         GivenLibrary(Local("So What", "Miles Davis", "/music/so-what.flac", 545));
-        _lastFm.GetAlbumArtUrlAsync(Track("So What", "Miles Davis", "Kind of Blue"), Arg.Any<CancellationToken>())
-            .Returns("https://art/so-what.jpg");
-        _lastFm.GetAlbumArtUrlAsync(Track("Naima", "John Coltrane"), Arg.Any<CancellationToken>())
-            .Returns((string?)null);
+        GivenArt("https://art/so-what.jpg", null);
 
         var result = await CreateEnricher().EnrichAsync(
         [
@@ -354,8 +355,7 @@ public class TrackEnricherTests
     {
         _library.LoadInventoryAsync(Arg.Any<CancellationToken>())
             .Returns<IReadOnlyList<LocalTrackRecord>>(_ => throw new InvalidOperationException("db locked"));
-        _lastFm.GetAlbumArtUrlAsync(Track("So What", "Miles Davis"), Arg.Any<CancellationToken>())
-            .Returns("https://art/so-what.jpg");
+        GivenArt("https://art/so-what.jpg");
 
         var result = await CreateEnricher().EnrichAsync([Track("So What", "Miles Davis")]);
 
@@ -376,7 +376,17 @@ public class TrackEnricherTests
 
     // ── Helpers ───────────────────────────────────────────────────────────
 
-    private TrackEnricher CreateEnricher() => new(_library, _lastFm, _settings);
+    private TrackEnricher CreateEnricher() => new(_library, _albumArt, _settings);
+
+    private void GivenArt(params string?[] urls) =>
+        _albumArt.GetAlbumArtUrlsAsync(Arg.Any<IReadOnlyList<TrackIdentity>>(), Arg.Any<CancellationToken>())
+            .Returns((IReadOnlyList<string?>)urls);
+
+    private IReadOnlyList<TrackIdentity> SingleBatchRequested()
+    {
+        var call = _albumArt.ReceivedCalls().Should().ContainSingle().Subject;
+        return (IReadOnlyList<TrackIdentity>)call.GetArguments()[0]!;
+    }
 
     private void GivenThreshold(double threshold) =>
         _settings.GetDoubleAsync(ThresholdKey, 0.75, Arg.Any<CancellationToken>()).Returns(threshold);

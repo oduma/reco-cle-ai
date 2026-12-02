@@ -22,8 +22,9 @@ public static class AppSettingKeys
     /// <summary>Ollama model used by Inner Shout.</summary>
     public const string OllamaShoutModel = "OLLAMA_SHOUT_MODEL";
 
-    /// <summary>Last.fm API base URL.</summary>
-    public const string LastFmBaseUrl = "LASTFM_BASE_URL";
+
+    /// <summary>Deezer album-search API base URL used for album art.</summary>
+    public const string DeezerBaseUrl = "DEEZER_BASE_URL";
 
     /// <summary>Clementine executable path.</summary>
     public const string ClementineExePath = "CLEMENTINE_EXE_PATH";
@@ -107,6 +108,4 @@ public static class AppSettingKeys
     /// <summary>Gemini API key (secret).</summary>
     public const string GeminiApiKey = "GEMINI_API_KEY";
 
-    /// <summary>Last.fm API key (secret).</summary>
-    public const string LastFmApiKey = "LASTFM_API_KEY";
 }

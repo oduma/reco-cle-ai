@@ -24,7 +24,6 @@ public sealed class AppSettingsReaderTests
 {
     private static readonly DateTimeOffset Stamp = new(2026, 12, 1, 0, 0, 0, TimeSpan.Zero);
     private static readonly SettingKey GeminiApiKey = SettingKey.Create(AppSettingKeys.GeminiApiKey);
-    private static readonly SettingKey LastFmApiKey = SettingKey.Create(AppSettingKeys.LastFmApiKey);
     private static readonly SettingKey GeminiModel = SettingKey.Create(AppSettingKeys.GeminiModel);
 
     private readonly IAppSettingsRepository _repository = Substitute.For<IAppSettingsRepository>();
@@ -95,10 +94,10 @@ public sealed class AppSettingsReaderTests
     [InlineData("   ")]
     public async Task GetStringAsync_SecretWithMissingOrBlankDbValue_FallsBackToConfiguration(string? dbValue)
     {
-        if (dbValue is not null) Store(LastFmApiKey, dbValue);
-        var reader = CreateReader(Configuration((AppSettingKeys.LastFmApiKey, "env-lastfm")));
+        if (dbValue is not null) Store(GeminiApiKey, dbValue);
+        var reader = CreateReader(Configuration((AppSettingKeys.GeminiApiKey, "env-gemini")));
 
-        (await reader.GetStringAsync(LastFmApiKey, "fallback")).Should().Be("env-lastfm");
+        (await reader.GetStringAsync(GeminiApiKey, "fallback")).Should().Be("env-gemini");
     }
 
     [Fact]
@@ -129,6 +128,15 @@ public sealed class AppSettingsReaderTests
 
         (await reader.GetStringAsync(GeminiModel, "fallback")).Should().Be("fallback");
         _ = configuration.DidNotReceive()[Arg.Any<string>()];
+    }
+
+    [Fact]
+    public async Task GetStringAsync_LegacyLastFmKey_IsNoLongerASecret_SoConfigurationIsIgnored()
+    {
+        // Epic #83: LASTFM_API_KEY lost its secret status, so an env var never resurrects it.
+        var reader = CreateReader(Configuration(("LASTFM_API_KEY", "env-lastfm")));
+
+        (await reader.GetStringAsync(SettingKey.Create("LASTFM_API_KEY"), "fallback")).Should().Be("fallback");
     }
 
     [Fact]

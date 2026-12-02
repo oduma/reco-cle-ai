@@ -1,8 +1,7 @@
 // ─────────────────────────────────────────────────────────────────────────────
 // Contract (Sub-Issues #52 and #53, Epic #3 FR-4 / FR-5):
 //
-//   #53: Singletons LastFmArtCache, ClementineInventoryCache, IProcessLauncher → SystemProcessLauncher;
-//   typed HttpClient ILastFmGateway → LastFmGateway; Scoped IClementineLibraryGateway,
+//   #53: Singletons ClementineInventoryCache, IProcessLauncher → SystemProcessLauncher; Scoped IClementineLibraryGateway,
 //   IClementineLauncherGateway and (TryAdd) TrackEnricher. No Singleton captures a Scoped service, and
 //   every Phase 3B port resolves inside a scope under ValidateScopes + ValidateOnBuild.
 //
@@ -12,6 +11,11 @@
 //   Both resolve inside a request scope (they capture the scoped IAppSettingsReader) under
 //   ValidateOnBuild + ValidateScopes, and a pre-registered IAppSettingsReader is not overridden.
 //   Security: with the real IHttpClientFactory logging pipeline, no log line contains the Gemini key.
+//
+//   #88 (Epic #83 FR-4.6 / AC-6 / AC-7 / AC-9): Singleton AlbumArtCache (same instance across scopes) and the
+//   typed HttpClient IAlbumArtGateway → DeezerAlbumArtGateway (transient; named after IAlbumArtGateway) with
+//   Timeout = AlbumArtTimeout (5 s), MaxResponseContentBufferSize = AlbumArtMaxResponseBytes (64 KiB) and
+//   "User-Agent: Reasonic/1.0". No Last.fm registration survives.
 // ─────────────────────────────────────────────────────────────────────────────
 
 using System.Net;
@@ -81,7 +85,7 @@ public sealed class LibraryIntegrationServiceCollectionExtensionsTests
     }
 
     [Fact]
-    public void Hook_RegistersTheLastFmAndClementineAdapters_WithTheirLifetimes()
+    public void Hook_RegistersTheAlbumArtAndClementineAdapters_WithTheirLifetimes()
     {
         var services = new ServiceCollection();
 
@@ -97,10 +101,10 @@ public sealed class LibraryIntegrationServiceCollectionExtensionsTests
             }
         }
 
-        ShouldRegister(typeof(LastFmArtCache), ServiceLifetime.Singleton, typeof(LastFmArtCache));
+        ShouldRegister(typeof(AlbumArtCache), ServiceLifetime.Singleton, typeof(AlbumArtCache));
         ShouldRegister(typeof(ClementineInventoryCache), ServiceLifetime.Singleton, typeof(ClementineInventoryCache));
         ShouldRegister(typeof(IProcessLauncher), ServiceLifetime.Singleton, typeof(SystemProcessLauncher));
-        ShouldRegister(typeof(ILastFmGateway), ServiceLifetime.Transient);
+        ShouldRegister(typeof(IAlbumArtGateway), ServiceLifetime.Transient);
         ShouldRegister(typeof(IClementineLibraryGateway), ServiceLifetime.Scoped, typeof(ClementineLibraryGateway));
         ShouldRegister(typeof(IClementineLauncherGateway), ServiceLifetime.Scoped, typeof(ClementineLauncherGateway));
         ShouldRegister(typeof(TrackEnricher), ServiceLifetime.Scoped, typeof(TrackEnricher));
@@ -126,7 +130,7 @@ public sealed class LibraryIntegrationServiceCollectionExtensionsTests
         using var scopeB = provider.CreateScope();
         var sp = scopeA.ServiceProvider;
 
-        sp.GetRequiredService<ILastFmGateway>().Should().BeOfType<LastFmGateway>();
+        sp.GetRequiredService<IAlbumArtGateway>().Should().BeOfType<DeezerAlbumArtGateway>();
         sp.GetRequiredService<IClementineLibraryGateway>().Should().BeOfType<ClementineLibraryGateway>();
         sp.GetRequiredService<IClementineLauncherGateway>().Should().BeOfType<ClementineLauncherGateway>();
         sp.GetRequiredService<IRecommendationHistoryRepository>().Should().NotBeNull();
@@ -138,7 +142,7 @@ public sealed class LibraryIntegrationServiceCollectionExtensionsTests
         sp.GetRequiredService<IClementineLibraryGateway>().Should().BeSameAs(sp.GetRequiredService<IClementineLibraryGateway>());
         sp.GetRequiredService<IClementineLibraryGateway>()
             .Should().NotBeSameAs(scopeB.ServiceProvider.GetRequiredService<IClementineLibraryGateway>());
-        sp.GetRequiredService<LastFmArtCache>().Should().BeSameAs(scopeB.ServiceProvider.GetRequiredService<LastFmArtCache>());
+        sp.GetRequiredService<AlbumArtCache>().Should().BeSameAs(scopeB.ServiceProvider.GetRequiredService<AlbumArtCache>());
         sp.GetRequiredService<ClementineInventoryCache>()
             .Should().BeSameAs(scopeB.ServiceProvider.GetRequiredService<ClementineInventoryCache>());
         sp.GetRequiredService<IProcessLauncher>().Should().BeOfType<SystemProcessLauncher>()
@@ -197,28 +201,77 @@ public sealed class LibraryIntegrationServiceCollectionExtensionsTests
     }
 
     [Fact]
-    public async Task RealHttpClientFactoryPipeline_NeverLogsTheLastFmKey()
+    public void AlbumArtClient_HasTheHardenedConfiguration()
     {
-        const string secret = "lastfm-factory-pipeline-secret-42";
-        var capture = new CapturingLoggerProvider();
-        var handler = new FakeHttpMessageHandler().Respond(
-            HttpStatusCode.OK, """{ "track": { "album": { "image": [ { "size": "large", "#text": "https://img/l.jpg" } ] } } }""");
+        using var provider = BuildProvider(new ServiceCollection().AddInfrastructure(Configuration()));
+        using var scope = provider.CreateScope();
+
+        var gateway = scope.ServiceProvider.GetRequiredService<IAlbumArtGateway>();
+        // AddHttpClient<TClient, TImplementation> names the client after TClient (the service interface).
+        using var named = provider.GetRequiredService<IHttpClientFactory>().CreateClient(nameof(IAlbumArtGateway));
+
+        foreach (var client in new[] { ClientOf(gateway), named })
+        {
+            client.Timeout.Should().Be(TimeSpan.FromSeconds(5));
+            client.MaxResponseContentBufferSize.Should().Be(65536);
+            client.DefaultRequestHeaders.UserAgent.ToString().Should().Be("Reasonic/1.0");
+        }
+
+        LibraryIntegrationServiceCollectionExtensions.AlbumArtTimeout.Should().Be(TimeSpan.FromSeconds(5));
+        LibraryIntegrationServiceCollectionExtensions.AlbumArtMaxResponseBytes.Should().Be(64 * 1024);
+        LibraryIntegrationServiceCollectionExtensions.UserAgent.Should().Be("Reasonic/1.0");
+    }
+
+    [Fact]
+    public void Hook_RegistersNoLastFmService()
+    {
+        var services = new ServiceCollection();
+
+        services.AddLibraryIntegrationInfrastructure(Configuration());
+
+        services.Should().NotContain(d =>
+            d.ServiceType.Name.Contains("LastFm", StringComparison.OrdinalIgnoreCase)
+            || (d.ImplementationType != null && d.ImplementationType.Name.Contains("LastFm", StringComparison.OrdinalIgnoreCase)));
+        typeof(DeezerAlbumArtGateway).Assembly.GetTypes()
+            .Should().NotContain(type => type.Name.Contains("LastFm", StringComparison.OrdinalIgnoreCase)
+                && type.Namespace != null && !type.Namespace.Contains("Migrations", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task RealHttpClientFactoryPipeline_ResolvesDeezerArt_SendsTheUserAgent_AndSharesTheCache()
+    {
+        string? userAgent = null;
+        var handler = new FakeHttpMessageHandler().Enqueue((request, _) =>
+        {
+            userAgent = request.Headers.UserAgent.ToString();
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent("""{ "data": [ { "artist": { "name": "A" }, "cover_big": "https://img/big.jpg" } ] }"""),
+            });
+        });
 
         var services = new ServiceCollection().AddInfrastructure(Configuration());
-        services.AddLogging(b => b.AddProvider(capture).SetMinimumLevel(LogLevel.Trace));
+        services.AddLogging();
         services.AddScoped<IAppSettingsReader>(_ => new FakeSettingsReader()
-            .Set(AppSettingKeys.LastFmApiKey, secret)
-            .Set(AppSettingKeys.LastFmBaseUrl, "https://lastfm.example.test/2.0/"));
+            .Set(AppSettingKeys.DeezerBaseUrl, "https://deezer.example.test/search/album"));
         services.ConfigureHttpClientDefaults(b => b.ConfigurePrimaryHttpMessageHandler(() => handler));
+        var track = Reco.Domain.Recommendations.TrackIdentity.Create("T", "A");
 
         using var provider = BuildProvider(services);
-        using var scope = provider.CreateScope();
-        var art = await scope.ServiceProvider.GetRequiredService<ILastFmGateway>()
-            .GetAlbumArtUrlAsync(Reco.Domain.Recommendations.TrackIdentity.Create("T", "A"));
+        using (var scope = provider.CreateScope())
+        {
+            var art = await scope.ServiceProvider.GetRequiredService<IAlbumArtGateway>().GetAlbumArtUrlsAsync([track]);
+            art.Should().Equal("https://img/big.jpg");
+        }
 
-        art.Should().Be("https://img/l.jpg");
-        handler.Requests.Single().Uri.Query.Should().Contain($"api_key={secret}");
-        capture.Lines.Should().Contain(l => l.Contains("System.Net.Http.HttpClient"), "the factory's own logging ran");
-        string.Join('\n', capture.Lines).Should().NotContain(secret);
+        using (var scope = provider.CreateScope())
+        {
+            var art = await scope.ServiceProvider.GetRequiredService<IAlbumArtGateway>().GetAlbumArtUrlsAsync([track]);
+            art.Should().Equal("https://img/big.jpg");
+        }
+
+        var request = handler.Requests.Should().ContainSingle("the Singleton cache serves the second scope").Subject;
+        request.Uri.GetLeftPart(UriPartial.Path).Should().Be("https://deezer.example.test/search/album");
+        userAgent.Should().Be("Reasonic/1.0");
     }
 }

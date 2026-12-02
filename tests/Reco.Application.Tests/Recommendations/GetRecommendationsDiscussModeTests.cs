@@ -7,7 +7,7 @@
 //       request.ActiveTracks, else none; UseSession == false never reads session state for them;
 //     - enriched prompt = preamble + environment + ActiveRecommendationsBlock + mood + prompt (no no-repeat
 //       block, no avoid block, no GetRecentAsync, no AVOIDED_ARTISTS read);
-//     - tracks stripped to [], Message null, no avoid filter / enricher / Clementine / Last.fm / cache;
+//     - tracks stripped to [], Message null, no avoid filter / enricher / Clementine / album art / cache;
 //     - user-chat and ai-reply logged with ChatMode.Discuss, blocks assigned, FIFO eviction, one commit;
 //       no suggestions, no permanent history, no active reply change, no domain event dispatch.
 // -----------------------------------------------------------------------------
@@ -49,7 +49,7 @@ public class GetRecommendationsDiscussModeTests
         _h.Gemini.ReceivedCalls().Should().BeEmpty();
         _h.Ollama.ReceivedCalls().Should().BeEmpty();
         _h.Library.ReceivedCalls().Should().BeEmpty();
-        _h.LastFm.ReceivedCalls().Should().BeEmpty();
+        _h.AlbumArt.ReceivedCalls().Should().BeEmpty();
         _h.UnitOfWork.ReceivedCalls().Should().BeEmpty();
         _h.Dispatcher.ReceivedCalls().Should().BeEmpty();
     }
@@ -289,7 +289,7 @@ public class GetRecommendationsDiscussModeTests
 
         // Skip paths: library, art, cache, suggestions, permanent history, active reply and events.
         _h.Library.ReceivedCalls().Should().BeEmpty();
-        _h.LastFm.ReceivedCalls().Should().BeEmpty();
+        _h.AlbumArt.ReceivedCalls().Should().BeEmpty();
         _h.Cache.ReceivedCalls().Should().BeEmpty();
         await _h.Sessions.DidNotReceiveWithAnyArgs().AddSuggestionsAsync(default, default!, default!, default);
         await _h.History.DidNotReceiveWithAnyArgs().AppendAsync(default!, default);

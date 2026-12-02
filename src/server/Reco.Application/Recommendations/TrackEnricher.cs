@@ -8,8 +8,9 @@ using Reco.Domain.SettingsAndPrompts;
 namespace Reco.Application.Recommendations;
 
 /// <summary>
-/// Annotates suggested tracks with their local Clementine library status and Last.fm album art.
-/// Shared by the recommendation and reply-suggestion use cases. Owned by Phase 3B (#3).
+/// Annotates suggested tracks with their local Clementine library status and album art (via the
+/// provider-agnostic <see cref="IAlbumArtGateway"/>, Epic #83 FR-3.2). Shared by the recommendation and
+/// reply-suggestion use cases. Owned by Phase 3B (#3).
 /// </summary>
 /// <remarks>
 /// <see cref="MatchAsync"/> and <see cref="AddAlbumArtAsync"/> are exposed separately so a caller can
@@ -17,7 +18,7 @@ namespace Reco.Application.Recommendations;
 /// </remarks>
 public sealed class TrackEnricher(
     IClementineLibraryGateway library,
-    ILastFmGateway lastFm,
+    IAlbumArtGateway albumArt,
     IAppSettingsReader settings)
 {
     /// <summary>The library match threshold used when the setting is missing or outside [0, 1].</summary>
@@ -64,13 +65,21 @@ public sealed class TrackEnricher(
         }
     }
 
-    /// <summary>Fetches the album art of every track in parallel, preserving order.</summary>
+    /// <summary>
+    /// Fetches the album art of every track in one batch call to the album-art gateway, mapping the
+    /// returned URLs back onto the tracks in order. An empty list never reaches the gateway.
+    /// </summary>
     /// <exception cref="OperationCanceledException">The operation was cancelled.</exception>
     public async Task<IReadOnlyList<EnrichedTrack>> AddAlbumArtAsync(
         IReadOnlyList<EnrichedTrack> tracks, CancellationToken cancellationToken = default)
     {
-        var artUrls = await Task.WhenAll(
-            tracks.Select(track => lastFm.GetAlbumArtUrlAsync(track.ToTrackIdentity(), cancellationToken)));
+        if (tracks.Count == 0)
+        {
+            return [];
+        }
+
+        var artUrls = await albumArt.GetAlbumArtUrlsAsync(
+            [.. tracks.Select(track => track.ToTrackIdentity())], cancellationToken);
 
         return [.. tracks.Select((track, i) => track with { AlbumArtUrl = artUrls[i] })];
     }

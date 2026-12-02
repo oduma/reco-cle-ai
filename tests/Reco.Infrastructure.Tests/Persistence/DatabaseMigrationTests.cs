@@ -23,7 +23,10 @@ public sealed class DatabaseMigrationTests : IAsyncLifetime
         "20260603000002_Phase21_ResolveSessionMemoryToken",
         "20260603000003_Phase22_ExtractResponseFormatAppendix",
         "20261201234834_AddSessionEventChatMode",
+        CleanupLastFmMigrationId,
     ];
+
+    private const string CleanupLastFmMigrationId = "20261202200054_CleanupLastFmSettings";
 
     private const string LastPreChatModeMigrationId = "20260603000003_Phase22_ExtractResponseFormatAppendix";
     private const string ChatModeMigrationId = "20261201234834_AddSessionEventChatMode";
@@ -73,7 +76,7 @@ public sealed class DatabaseMigrationTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task FreshDb_Migrate_AppliesAllEightMigrationsAndCreatesAllTables()
+    public async Task FreshDb_Migrate_AppliesAllNineMigrationsAndCreatesAllTables()
     {
         await using var db = CreateContext();
 
@@ -91,6 +94,10 @@ public sealed class DatabaseMigrationTests : IAsyncLifetime
 
         (await db.Database.GetPendingMigrationsAsync()).Should().BeEmpty();
         (await ColumnExistsAsync("session_events", "chat_mode")).Should().BeTrue();
+        applied.Should().HaveCount(9);
+        applied[^1].Should().Be(CleanupLastFmMigrationId);
+        (await ScalarAsync("SELECT COUNT(*) FROM app_settings WHERE upper(key) LIKE 'LASTFM%';")).Should().Be(0L);
+        (await ScalarAsync("SELECT COUNT(*) FROM app_setting_defaults WHERE upper(key) LIKE 'LASTFM%';")).Should().Be(0L);
     }
 
     // ── Pre-EF legacy DB ──────────────────────────────────────────────────────
@@ -112,7 +119,7 @@ public sealed class DatabaseMigrationTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task LegacyDb_StampThenMigrate_AppliesRemainingSevenAndPreservesData()
+    public async Task LegacyDb_StampThenMigrate_AppliesRemainingEightAndPreservesData()
     {
         await CreateLegacySchemaWithSampleRowsAsync();
         await using var db = CreateContext();
@@ -122,7 +129,7 @@ public sealed class DatabaseMigrationTests : IAsyncLifetime
 
         await db.Database.MigrateAsync();
 
-        (await db.Database.GetAppliedMigrationsAsync()).Should().Equal(AllMigrationIds);
+        (await db.Database.GetAppliedMigrationsAsync()).Should().Equal(AllMigrationIds).And.HaveCount(9);
         foreach (var table in AllTables)
         {
             (await TableExistsAsync(table)).Should().BeTrue($"table '{table}' should exist after migration");
@@ -156,6 +163,10 @@ public sealed class DatabaseMigrationTests : IAsyncLifetime
         legacyEvent.ChatMode.Should().BeNull();
         legacyEvent.Content.Should().Be("play something moody");
         legacyEvent.Mood.Should().Be("Noir");
+
+        // Epic #83: legacy Last.fm settings are removed by CleanupLastFmSettings.
+        (await ScalarAsync("SELECT COUNT(*) FROM app_settings WHERE key COLLATE NOCASE LIKE 'LASTFM%';"))
+            .Should().Be(0L);
     }
 
     // ── Already-migrated DB ───────────────────────────────────────────────────
@@ -197,7 +208,7 @@ public sealed class DatabaseMigrationTests : IAsyncLifetime
 
         await using var db = CreateContext();
         await DatabaseBaseline.StampIfNeededAsync(db);
-        (await db.Database.GetPendingMigrationsAsync()).Should().Equal(ChatModeMigrationId);
+        (await db.Database.GetPendingMigrationsAsync()).Should().Equal(ChatModeMigrationId, CleanupLastFmMigrationId);
 
         await db.Database.MigrateAsync();
 
@@ -222,6 +233,77 @@ public sealed class DatabaseMigrationTests : IAsyncLifetime
 
         (await ColumnExistsAsync("session_events", "chat_mode")).Should().BeFalse();
         (await ScalarAsync("SELECT content FROM session_events;")).Should().Be("reply");
+    }
+
+    // ── Eight-migration DB (before Epic #83) ──────────────────────────────────
+
+    [Fact]
+    public async Task EightMigrationDb_Migrate_RemovesLastFmRowsCaseInsensitively_AndKeepsUnrelatedRows()
+    {
+        await using (var eight = CreateContext())
+        {
+            await eight.GetService<IMigrator>().MigrateAsync(ChatModeMigrationId);
+        }
+
+        await ExecuteAsync("""
+            INSERT INTO app_settings (key, value, updated_at) VALUES
+                ('LASTFM_API_KEY',  'secret-key',   '2026-12-01T10:00:00Z'),
+                ('LASTFM_BASE_URL', 'https://lfm/', '2026-12-01T10:00:00Z'),
+                ('LastFm_Api_Key',  'mixed-key',    '2026-12-01T10:00:00Z'),
+                ('lastfm_base_url', 'mixed-url',    '2026-12-01T10:00:00Z'),
+                ('GEMINI_MODEL',    'gemini-x',     '2026-12-01T10:00:00Z'),
+                ('LASTFM_API_KEY_BACKUP', 'keep',   '2026-12-01T10:00:00Z');
+            INSERT INTO app_setting_defaults (key, value, updated_at) VALUES
+                ('LASTFM_API_KEY',  'secret-key',   '2026-12-01T10:00:00Z'),
+                ('LASTFM_BASE_URL', 'https://lfm/', '2026-12-01T10:00:00Z'),
+                ('LastFm_Api_Key',  'mixed-key',    '2026-12-01T10:00:00Z'),
+                ('lastfm_base_url', 'mixed-url',    '2026-12-01T10:00:00Z'),
+                ('GEMINI_MODEL',    'gemini-x',     '2026-12-01T10:00:00Z');
+            """);
+
+        const string unrelatedSettingsSql = "SELECT COUNT(*) FROM app_settings WHERE upper(key) NOT IN ('LASTFM_API_KEY', 'LASTFM_BASE_URL');";
+        const string unrelatedDefaultsSql = "SELECT COUNT(*) FROM app_setting_defaults WHERE upper(key) NOT IN ('LASTFM_API_KEY', 'LASTFM_BASE_URL');";
+        var unrelatedSettingsBefore = await ScalarAsync(unrelatedSettingsSql);
+        var unrelatedDefaultsBefore = await ScalarAsync(unrelatedDefaultsSql);
+
+        await using var db = CreateContext();
+        await DatabaseBaseline.StampIfNeededAsync(db);
+        (await db.Database.GetPendingMigrationsAsync()).Should().Equal(CleanupLastFmMigrationId);
+
+        await db.Database.MigrateAsync();
+
+        (await db.Database.GetAppliedMigrationsAsync()).Should().Equal(AllMigrationIds);
+        foreach (var table in new[] { "app_settings", "app_setting_defaults" })
+        {
+            (await ScalarAsync($"SELECT COUNT(*) FROM {table} WHERE upper(key) IN ('LASTFM_API_KEY', 'LASTFM_BASE_URL');"))
+                .Should().Be(0L, $"Last.fm rows should be removed from '{table}'");
+            (await ScalarAsync($"SELECT value FROM {table} WHERE key = 'GEMINI_MODEL';"))
+                .Should().Be("gemini-x", $"unrelated rows in '{table}' should be intact");
+        }
+        (await ScalarAsync("SELECT value FROM app_settings WHERE key = 'LASTFM_API_KEY_BACKUP';")).Should().Be("keep");
+        (await ScalarAsync(unrelatedSettingsSql)).Should().Be(unrelatedSettingsBefore);
+        (await ScalarAsync(unrelatedDefaultsSql)).Should().Be(unrelatedDefaultsBefore);
+        (await ScalarAsync("SELECT COUNT(*) FROM app_settings;")).Should().Be(unrelatedSettingsBefore);
+        (await ScalarAsync("SELECT COUNT(*) FROM app_setting_defaults;")).Should().Be(unrelatedDefaultsBefore);
+    }
+
+    [Fact]
+    public async Task CleanupLastFmMigration_Down_IsNoOpAndSucceeds()
+    {
+        await using var db = CreateContext();
+        await db.Database.MigrateAsync();
+        await ExecuteAsync("""
+            INSERT INTO app_settings (key, value, updated_at)
+                VALUES ('GEMINI_MODEL', 'gemini-x', '2026-12-01T10:00:00Z');
+            """);
+
+        await db.GetService<IMigrator>().MigrateAsync(ChatModeMigrationId);
+
+        (await db.Database.GetAppliedMigrationsAsync()).Should().Equal(AllMigrationIds.SkipLast(1));
+        (await db.Database.GetPendingMigrationsAsync()).Should().Equal(CleanupLastFmMigrationId);
+        (await ColumnExistsAsync("session_events", "chat_mode")).Should().BeTrue();
+        (await ScalarAsync("SELECT value FROM app_settings WHERE key = 'GEMINI_MODEL';")).Should().Be("gemini-x");
+        (await ScalarAsync("SELECT COUNT(*) FROM app_settings WHERE upper(key) LIKE 'LASTFM%';")).Should().Be(0L);
     }
 
     // ── Model / snapshot alignment ────────────────────────────────────────────

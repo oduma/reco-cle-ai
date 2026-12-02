@@ -153,11 +153,11 @@ public class UpdateSettingsCommandHandlerTests
         await CreateHandler().Handle(
             Command(
                 (AppSettingKeys.GeminiModel, "gemini-new"),
-                (AppSettingKeys.LastFmBaseUrl, " "),
+                (AppSettingKeys.DeezerBaseUrl, " "),
                 (AppSettingKeys.OllamaBaseUrl, "http://ollama:11434")),
             cts.Token);
 
-        await _repository.Received(1).DeleteAsync(SettingKey.Create(AppSettingKeys.LastFmBaseUrl), cts.Token);
+        await _repository.Received(1).DeleteAsync(SettingKey.Create(AppSettingKeys.DeezerBaseUrl), cts.Token);
         await _unitOfWork.Received(1).SaveChangesAsync(Arg.Any<CancellationToken>());
         await _dispatcher.Received(1).DispatchAsync(Arg.Any<IEnumerable<IDomainEvent>>(), cts.Token);
         Received.InOrder(() =>
