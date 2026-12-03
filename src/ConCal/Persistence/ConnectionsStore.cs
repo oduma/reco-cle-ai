@@ -260,11 +260,53 @@ internal sealed class ConnectionsStore : IConnectionsStore
             cancellationToken);
     }
 
-    public Task CommitTrackBatchAsync(
+    public async Task CommitTrackBatchAsync(
         IReadOnlyCollection<string> batchFilenames,
         IReadOnlyCollection<SongArtistConnection> connections,
-        CancellationToken cancellationToken = default) =>
-        throw new NotImplementedException();
+        CancellationToken cancellationToken = default)
+    {
+        var batchSet = DistinctKeys(batchFilenames, nameof(batchFilenames));
+        ArgumentNullException.ThrowIfNull(connections);
+
+        // Validate and map every connection before any database access, so invalid input never starts a write.
+        List<SongArtistConnectionEntity> entities = new(connections.Count);
+        foreach (var connection in connections)
+        {
+            if (connection is null || !batchSet.Contains(connection.FilePath))
+            {
+                throw new ArgumentException(
+                    "Connections must be non-null and belong to a file in the batch.", nameof(connections));
+            }
+
+            entities.Add(ToEntity(connection));
+        }
+
+        if (batchSet.Count == 0)
+        {
+            return;
+        }
+
+        await WriteAsync(
+            async (db, ct) =>
+            {
+                foreach (var chunk in KeyChunker.Chunk(batchSet))
+                {
+                    await db.SongArtistConnections.Where(c => chunk.Contains(c.FilePath)).ExecuteDeleteAsync(ct);
+                }
+
+                db.SongArtistConnections.AddRange(entities);
+                await db.SaveChangesAsync(ct);
+
+                // Filenames absent from processing_status are not registered here (sync owns that); they update 0 rows.
+                foreach (var chunk in KeyChunker.Chunk(batchSet))
+                {
+                    await db.ProcessingStatus
+                        .Where(p => chunk.Contains(p.Filename))
+                        .ExecuteUpdateAsync(s => s.SetProperty(p => p.Processed, Processed), ct);
+                }
+            },
+            cancellationToken);
+    }
 
     public Task<IReadOnlyDictionary<string, int>> GetArtistNameFrequenciesAsync(
         CancellationToken cancellationToken = default) =>
@@ -323,6 +365,19 @@ internal sealed class ConnectionsStore : IConnectionsStore
 
         return distinct;
     }
+
+    /// <summary>Maps a domain connection to its row; throws for an undefined <see cref="ArtistType"/>.</summary>
+    private static SongArtistConnectionEntity ToEntity(SongArtistConnection connection) => new()
+    {
+        Title = connection.Title,
+        FilePath = connection.FilePath,
+        DirectoryPath = connection.DirectoryPath,
+        Album = connection.Album,
+        IsCollection = connection.IsCollection,
+        ArtistName = connection.ArtistName,
+        ArtistRankOrder = connection.ArtistRankOrder,
+        ArtistType = connection.ArtistType.ToDatabaseValue(),
+    };
 
     /// <summary>True when <paramref name="values"/> is non-null and holds no null strings.</summary>
     private static bool IsCompleteList(IReadOnlyList<string>? values) =>
