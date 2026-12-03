@@ -15,13 +15,29 @@ internal sealed class TempSqliteDatabase : IDisposable
 
     private static readonly string[] SidecarSuffixes = ["-wal", "-shm", "-journal"];
 
+    private readonly string[] _nestedDirectories;
+
     private bool _disposed;
 
-    public TempSqliteDatabase()
+    /// <summary>
+    /// Creates the unique temp directory. When <paramref name="subdirectories"/> are given, the database file lives
+    /// under those nested folders, which are <b>not</b> created here (the code under test must create them);
+    /// disposal removes them, deepest first.
+    /// </summary>
+    public TempSqliteDatabase(params string[] subdirectories)
     {
         DirectoryPath = Path.Combine(Path.GetTempPath(), "concal-db-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(DirectoryPath);
-        FilePath = Path.Combine(DirectoryPath, DatabaseFileName);
+
+        var current = DirectoryPath;
+        _nestedDirectories = new string[subdirectories.Length];
+        for (var i = 0; i < subdirectories.Length; i++)
+        {
+            current = Path.Combine(current, subdirectories[i]);
+            _nestedDirectories[i] = current;
+        }
+
+        FilePath = Path.Combine(current, DatabaseFileName);
         ConnectionString = new SqliteConnectionStringBuilder { DataSource = FilePath }.ToString();
         Options = new DbContextOptionsBuilder<ConCalDbContext>()
             .UseSqlite(ConnectionString)
@@ -32,7 +48,7 @@ internal sealed class TempSqliteDatabase : IDisposable
     /// <summary>The unique directory that holds the database file and its sidecars.</summary>
     public string DirectoryPath { get; }
 
-    /// <summary>The absolute path of the database file.</summary>
+    /// <summary>The absolute path of the database file (possibly inside not-yet-created nested folders).</summary>
     public string FilePath { get; }
 
     public string ConnectionString { get; }
@@ -72,6 +88,14 @@ internal sealed class TempSqliteDatabase : IDisposable
         foreach (var suffix in SidecarSuffixes)
         {
             DeleteIfExists(FilePath + suffix);
+        }
+
+        for (var i = _nestedDirectories.Length - 1; i >= 0; i--)
+        {
+            if (Directory.Exists(_nestedDirectories[i]))
+            {
+                Directory.Delete(_nestedDirectories[i], recursive: false);
+            }
         }
 
         if (Directory.Exists(DirectoryPath))
