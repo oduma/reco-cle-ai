@@ -1,0 +1,84 @@
+using ConCal.Configuration;
+using Google.GenAI;
+using Google.GenAI.Types;
+
+namespace ConCal.Llm.Transport;
+
+/// <summary>
+/// <see cref="IGeminiContentTransport"/> over the <c>Google.GenAI</c> SDK.
+/// Song credit, album, and title metadata strings are sent to the Google Gemini API (Epic #94 security advisory).
+/// </summary>
+/// <remarks>
+/// The API key is obtained only from <see cref="IGeminiApiKeyGuard"/>, lazily on the first call, and is sent by the
+/// SDK as the <c>x-goog-api-key</c> header. The SDK's hidden retries are disabled so that retry policy stays with the
+/// caller. Nothing in this layer logs headers, prompts, or bodies.
+/// </remarks>
+internal sealed class GoogleGenAiContentTransport : IGeminiContentTransport
+{
+    private readonly IGeminiApiKeyGuard _guard;
+    private readonly Func<HttpMessageHandler> _primaryHandlerFactory;
+    private readonly Lock _clientLock = new();
+    private Client? _client;
+
+    /// <summary>Production constructor: talks to the network through a <see cref="SocketsHttpHandler"/>.</summary>
+    public GoogleGenAiContentTransport(IGeminiApiKeyGuard guard)
+        : this(guard, () => new SocketsHttpHandler())
+    {
+    }
+
+    /// <summary>Creates the transport over a caller-supplied primary handler (the test seam).</summary>
+    public GoogleGenAiContentTransport(IGeminiApiKeyGuard guard, Func<HttpMessageHandler> primaryHandlerFactory)
+    {
+        ArgumentNullException.ThrowIfNull(guard);
+        ArgumentNullException.ThrowIfNull(primaryHandlerFactory);
+        _guard = guard;
+        _primaryHandlerFactory = primaryHandlerFactory;
+    }
+
+    /// <inheritdoc />
+    public async Task<string?> GenerateAsync(
+        string model, string userPayloadJson, GenerateContentConfig config, CancellationToken cancellationToken)
+    {
+        var client = GetOrCreateClient();
+        var slot = new RetryAfterSlot();
+        RetryAfterCapturingHandler.Current = slot;
+
+        try
+        {
+            var response = await client.Models
+                .GenerateContentAsync(model, userPayloadJson, config, cancellationToken)
+                .ConfigureAwait(false);
+            return response.Text;
+        }
+        catch (ApiException ex)
+        {
+            throw new GeminiTransportException(ex.StatusCode, slot.RetryAfter, ex);
+        }
+        catch (HttpRequestException ex)
+        {
+            throw new GeminiTransportException((int?)ex.StatusCode, slot.RetryAfter, ex);
+        }
+    }
+
+    private Client GetOrCreateClient()
+    {
+        lock (_clientLock)
+        {
+            return _client ??= CreateClient(_guard.GetRequiredApiKey());
+        }
+    }
+
+    private Client CreateClient(string apiKey) => new(
+        vertexAI: false,
+        apiKey: apiKey,
+        httpOptions: new HttpOptions { RetryOptions = new HttpRetryOptions { Attempts = 1 } },
+        clientOptions: new ClientOptions
+        {
+            // The caller's per-attempt timeout is the only timeout; HttpClient's hidden 100 s default is disabled.
+            HttpClientFactory = () => new HttpClient(
+                new RetryAfterCapturingHandler { InnerHandler = _primaryHandlerFactory() })
+            {
+                Timeout = Timeout.InfiniteTimeSpan,
+            },
+        });
+}
