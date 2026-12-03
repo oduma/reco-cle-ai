@@ -14,7 +14,7 @@ public class SourceGuardrailTests
     internal static readonly string[] CoverageExclusionTokens = ["ExcludeFromCodeCoverage"];
 
     internal static readonly string[] DelimiterSplittingTokens =
-        [".Split(", "\"feat", "\"ft.", "\"vs.", "\" & \"", "\" x \""];
+        [".Split(", "\"feat.", "\"feat ", "\"ft.", "\"vs.", "\" & \"", "\" x \""];
 
     private static string DomainDir => Path.Combine(RepositoryRoot.ConCalSourceDir, "Domain");
 
@@ -89,7 +89,8 @@ public class SourceScannerTests : IDisposable
 
     [Theory]
     [InlineData("a.Split(\",\")", ".Split(")]
-    [InlineData("name.Contains(\"feat\")", "\"feat")]
+    [InlineData("name.Contains(\"feat.\")", "\"feat.")]
+    [InlineData("name.IndexOf(\"feat \")", "\"feat ")]
     [InlineData("var s = \"ft. \";", "\"ft.")]
     [InlineData("var s = \"vs. \";", "\"vs.")]
     [InlineData("name.IndexOf(\" & \")", "\" & \"")]
@@ -103,6 +104,7 @@ public class SourceScannerTests : IDisposable
     [InlineData("var dir = path[..path.LastIndexOf('/')];")]
     [InlineData("if (char.IsPunctuation(c)) { continue; }")]
     [InlineData("var text = \"Rock & Roll\";")]
+    [InlineData("private const string FeaturedArtistValue = \"featured artist\";")]
     public void FindTokens_AllowsPathParsingAndPunctuationHandling(string source)
     {
         SourceScanner.FindTokens(source, SourceGuardrailTests.DelimiterSplittingTokens).Should().BeEmpty();
