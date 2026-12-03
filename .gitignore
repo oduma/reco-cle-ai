@@ -7,6 +7,8 @@
 .env.*.local
 secrets.local.json
 .claude/settings.local.json
+music_connections.db*
+**/appsettings.Local.json
 deploy
 linux/dist
 windows/dist
