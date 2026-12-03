@@ -19,6 +19,8 @@
 
   <!-- Phase 2 (Epic #95) Persistence packages: owned by Epic #95, add PackageReferences here only -->
   <ItemGroup Label="Phase2-Persistence">
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" Version="10.0.15" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Design" Version="10.0.15" PrivateAssets="all" />
   </ItemGroup>
 
   <!-- Phase 3 (Epic #96) LLM packages: owned by Epic #96, add PackageReferences here only -->
