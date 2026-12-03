@@ -23,6 +23,25 @@ internal static class ConnectionsStoreTestFactory
         return store;
     }
 
+    /// <summary>Runs constant test SQL (DDL or DML) on a raw connection.</summary>
+    public static async Task ExecuteNonQueryAsync(this TempSqliteDatabase database, string sql)
+    {
+        await using var connection = database.OpenConnection();
+        await using var command = connection.CreateCommand();
+        command.CommandText = sql;
+        await command.ExecuteNonQueryAsync();
+    }
+
+    /// <summary>Runs constant test SQL with one bound <c>$key</c> parameter and returns the first column.</summary>
+    public static async Task<object?> ExecuteScalarAsync(this TempSqliteDatabase database, string sql, string key)
+    {
+        await using var connection = database.OpenConnection();
+        await using var command = connection.CreateCommand();
+        command.CommandText = sql;
+        command.Parameters.AddWithValue("$key", key);
+        return await command.ExecuteScalarAsync();
+    }
+
     /// <summary>Inserts <c>processing_status</c> rows directly, bypassing the store.</summary>
     public static async Task SeedProcessingStatusAsync(
         this TempSqliteDatabase database, params (string Filename, int Processed)[] rows)

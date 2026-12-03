@@ -147,7 +147,7 @@ public sealed class ConnectionsStoreProcessingStatusTests : IDisposable
     public async Task SyncProcessingStatusAsync_WriteFails_RollsBackAndReleasesTheWriteLock()
     {
         var store = await ConnectionsStoreTestFactory.CreateInitializedAsync(_database);
-        await ExecuteSqlAsync(
+        await _database.ExecuteNonQueryAsync(
             "CREATE TRIGGER reject_poison BEFORE INSERT ON processing_status WHEN NEW.filename = 'poison' " +
             "BEGIN SELECT RAISE(ABORT, 'poison rejected'); END;");
 
@@ -156,7 +156,7 @@ public sealed class ConnectionsStoreProcessingStatusTests : IDisposable
         await act.Should().ThrowAsync<DbUpdateException>();
         (await ReadStatusAsync()).Should().BeEmpty();
 
-        await ExecuteSqlAsync("DROP TRIGGER reject_poison;");
+        await _database.ExecuteNonQueryAsync("DROP TRIGGER reject_poison;");
         var retry = store.SyncProcessingStatusAsync(["a.mp3"]);
         (await Task.WhenAny(retry, Task.Delay(TimeSpan.FromSeconds(10)))).Should().BeSameAs(retry);
         (await retry).Should().Be(new SyncStatusResult(1, 1, 0, 1));
@@ -204,14 +204,6 @@ public sealed class ConnectionsStoreProcessingStatusTests : IDisposable
 
         pending.Contains("a").Should().BeTrue();
         pending.Contains("A").Should().BeFalse();
-    }
-
-    private async Task ExecuteSqlAsync(string sql)
-    {
-        await using var connection = _database.OpenConnection();
-        await using var command = connection.CreateCommand();
-        command.CommandText = sql;
-        await command.ExecuteNonQueryAsync();
     }
 
     private async Task<Dictionary<string, int>> ReadStatusAsync()

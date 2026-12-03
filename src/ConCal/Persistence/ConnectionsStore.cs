@@ -53,17 +53,7 @@ internal sealed class ConnectionsStore : IConnectionsStore
     public async Task<SyncStatusResult> SyncProcessingStatusAsync(
         IReadOnlyCollection<string> filenames, CancellationToken cancellationToken = default)
     {
-        ArgumentNullException.ThrowIfNull(filenames);
-        var distinct = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var filename in filenames)
-        {
-            if (filename is null)
-            {
-                throw new ArgumentException("Filenames must not contain null elements.", nameof(filenames));
-            }
-
-            distinct.Add(filename);
-        }
+        var distinct = DistinctKeys(filenames, nameof(filenames));
 
         return await WriteAsync(
             async (db, ct) =>
@@ -107,21 +97,168 @@ internal sealed class ConnectionsStore : IConnectionsStore
         return new HashSet<string>(pending, StringComparer.Ordinal);
     }
 
-    public Task<IReadOnlyDictionary<string, CreditDecomposition>> GetCachedCreditsAsync(
-        IReadOnlyCollection<string> creditKeys, CancellationToken cancellationToken = default) =>
-        throw new NotImplementedException();
+    public async Task<IReadOnlyDictionary<string, CreditDecomposition>> GetCachedCreditsAsync(
+        IReadOnlyCollection<string> creditKeys, CancellationToken cancellationToken = default)
+    {
+        var keys = DistinctKeys(creditKeys, nameof(creditKeys));
+        var cached = new Dictionary<string, CreditDecomposition>(StringComparer.Ordinal);
+        if (keys.Count == 0)
+        {
+            return cached;
+        }
 
-    public Task UpsertCreditDecompositionsAsync(
-        IReadOnlyCollection<CreditDecomposition> decompositions, CancellationToken cancellationToken = default) =>
-        throw new NotImplementedException();
+        await using var db = await _contextFactory.CreateDbContextAsync(cancellationToken);
+        foreach (var chunk in KeyChunker.Chunk(keys))
+        {
+            var rows = await db.CreditDecompositionCache
+                .AsNoTracking()
+                .Where(e => chunk.Contains(e.CreditKey))
+                .ToListAsync(cancellationToken);
 
-    public Task<IReadOnlyDictionary<string, AlbumCuratorResult>> GetCachedAlbumsAsync(
-        IReadOnlyCollection<string> albumKeys, CancellationToken cancellationToken = default) =>
-        throw new NotImplementedException();
+            foreach (var row in rows)
+            {
+                cached[row.CreditKey] = new CreditDecomposition(
+                    row.CreditKey,
+                    row.RawCredit,
+                    JsonStringList.Deserialize(row.PrimaryArtistsJson),
+                    JsonStringList.Deserialize(row.FeaturedArtistsJson));
+            }
+        }
 
-    public Task UpsertAlbumCuratorsAsync(
-        IReadOnlyCollection<AlbumCuratorResult> results, CancellationToken cancellationToken = default) =>
-        throw new NotImplementedException();
+        return cached;
+    }
+
+    public async Task UpsertCreditDecompositionsAsync(
+        IReadOnlyCollection<CreditDecomposition> decompositions, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(decompositions);
+        var byKey = new Dictionary<string, CreditDecomposition>(StringComparer.Ordinal);
+        foreach (var decomposition in decompositions)
+        {
+            if (decomposition?.CreditKey is null
+                || decomposition.RawCredit is null
+                || !IsCompleteList(decomposition.PrimaryArtists)
+                || !IsCompleteList(decomposition.FeaturedArtists))
+            {
+                throw new ArgumentException(
+                    "Credit decompositions must have a key, raw credit, and artist lists without null values.",
+                    nameof(decompositions));
+            }
+
+            byKey[decomposition.CreditKey] = decomposition;
+        }
+
+        if (byKey.Count == 0)
+        {
+            return;
+        }
+
+        await WriteAsync(
+            async (db, ct) =>
+            {
+                foreach (var chunk in KeyChunker.Chunk(byKey.Keys))
+                {
+                    var existing = await db.CreditDecompositionCache
+                        .Where(e => chunk.Contains(e.CreditKey))
+                        .ToDictionaryAsync(e => e.CreditKey, StringComparer.Ordinal, ct);
+
+                    foreach (var key in chunk)
+                    {
+                        if (!existing.TryGetValue(key, out var entity))
+                        {
+                            entity = new CreditDecompositionCacheEntity { CreditKey = key };
+                            db.CreditDecompositionCache.Add(entity);
+                        }
+
+                        var decomposition = byKey[key];
+                        entity.RawCredit = decomposition.RawCredit;
+                        entity.PrimaryArtistsJson = JsonStringList.Serialize(decomposition.PrimaryArtists);
+                        entity.FeaturedArtistsJson = JsonStringList.Serialize(decomposition.FeaturedArtists);
+                    }
+                }
+
+                await db.SaveChangesAsync(ct);
+            },
+            cancellationToken);
+    }
+
+    public async Task<IReadOnlyDictionary<string, AlbumCuratorResult>> GetCachedAlbumsAsync(
+        IReadOnlyCollection<string> albumKeys, CancellationToken cancellationToken = default)
+    {
+        var keys = DistinctKeys(albumKeys, nameof(albumKeys));
+        var cached = new Dictionary<string, AlbumCuratorResult>(StringComparer.Ordinal);
+        if (keys.Count == 0)
+        {
+            return cached;
+        }
+
+        await using var db = await _contextFactory.CreateDbContextAsync(cancellationToken);
+        foreach (var chunk in KeyChunker.Chunk(keys))
+        {
+            var rows = await db.AlbumCuratorCache
+                .AsNoTracking()
+                .Where(e => chunk.Contains(e.AlbumKey))
+                .ToListAsync(cancellationToken);
+
+            foreach (var row in rows)
+            {
+                cached[row.AlbumKey] = new AlbumCuratorResult(
+                    row.AlbumKey, row.RawAlbum, JsonStringList.Deserialize(row.CuratorsJson));
+            }
+        }
+
+        return cached;
+    }
+
+    public async Task UpsertAlbumCuratorsAsync(
+        IReadOnlyCollection<AlbumCuratorResult> results, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(results);
+        var byKey = new Dictionary<string, AlbumCuratorResult>(StringComparer.Ordinal);
+        foreach (var result in results)
+        {
+            if (result?.AlbumKey is null || result.RawAlbum is null || !IsCompleteList(result.Curators))
+            {
+                throw new ArgumentException(
+                    "Album curator results must have a key, raw album, and a curator list without null values.",
+                    nameof(results));
+            }
+
+            byKey[result.AlbumKey] = result;
+        }
+
+        if (byKey.Count == 0)
+        {
+            return;
+        }
+
+        await WriteAsync(
+            async (db, ct) =>
+            {
+                foreach (var chunk in KeyChunker.Chunk(byKey.Keys))
+                {
+                    var existing = await db.AlbumCuratorCache
+                        .Where(e => chunk.Contains(e.AlbumKey))
+                        .ToDictionaryAsync(e => e.AlbumKey, StringComparer.Ordinal, ct);
+
+                    foreach (var key in chunk)
+                    {
+                        if (!existing.TryGetValue(key, out var entity))
+                        {
+                            entity = new AlbumCuratorCacheEntity { AlbumKey = key };
+                            db.AlbumCuratorCache.Add(entity);
+                        }
+
+                        var result = byKey[key];
+                        entity.RawAlbum = result.RawAlbum;
+                        entity.CuratorsJson = JsonStringList.Serialize(result.Curators);
+                    }
+                }
+
+                await db.SaveChangesAsync(ct);
+            },
+            cancellationToken);
+    }
 
     public Task CommitTrackBatchAsync(
         IReadOnlyCollection<string> batchFilenames,
@@ -166,6 +303,40 @@ internal sealed class ConnectionsStore : IConnectionsStore
         Directory.CreateDirectory(directory);
         return directory;
     }
+
+    /// <summary>
+    /// Validates <paramref name="keys"/> (no null collection or element) and returns its ordinal-distinct set.
+    /// </summary>
+    private static HashSet<string> DistinctKeys(IReadOnlyCollection<string> keys, string paramName)
+    {
+        ArgumentNullException.ThrowIfNull(keys, paramName);
+        var distinct = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var key in keys)
+        {
+            if (key is null)
+            {
+                throw new ArgumentException("The collection must not contain null elements.", paramName);
+            }
+
+            distinct.Add(key);
+        }
+
+        return distinct;
+    }
+
+    /// <summary>True when <paramref name="values"/> is non-null and holds no null strings.</summary>
+    private static bool IsCompleteList(IReadOnlyList<string>? values) =>
+        values is not null && values.All(value => value is not null);
+
+    /// <summary>Runs a result-less <paramref name="work"/> through <see cref="WriteAsync{T}"/>.</summary>
+    private Task WriteAsync(Func<ConCalDbContext, CancellationToken, Task> work, CancellationToken cancellationToken) =>
+        WriteAsync(
+            async (db, ct) =>
+            {
+                await work(db, ct);
+                return true;
+            },
+            cancellationToken);
 
     /// <summary>
     /// Runs <paramref name="work"/> under the write lock inside a single transaction. Shared by every write member.
