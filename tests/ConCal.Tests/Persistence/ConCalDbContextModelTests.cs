@@ -5,6 +5,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace ConCal.Tests.Persistence;
 
+[Collection(SqliteTestCollection.Name)]
 public sealed class ConCalDbContextModelTests : IDisposable
 {
     private readonly TempSqliteDatabase _database = new();

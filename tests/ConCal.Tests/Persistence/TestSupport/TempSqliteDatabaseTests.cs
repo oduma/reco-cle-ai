@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace ConCal.Tests.Persistence.TestSupport;
 
+[Collection(SqliteTestCollection.Name)]
 public sealed class TempSqliteDatabaseTests
 {
     [Fact]

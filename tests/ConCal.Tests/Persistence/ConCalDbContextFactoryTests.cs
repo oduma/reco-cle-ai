@@ -1,12 +1,14 @@
 using System.Data;
 using System.Reflection;
 using ConCal.Persistence;
+using ConCal.Tests.Persistence.TestSupport;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 
 namespace ConCal.Tests.Persistence;
 
+[Collection(SqliteTestCollection.Name)]
 public sealed class ConCalDbContextFactoryTests
 {
     private const string DesignTimeFileName = "music_connections.db";

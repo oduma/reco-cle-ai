@@ -6,6 +6,7 @@ using Microsoft.EntityFrameworkCore.Migrations;
 
 namespace ConCal.Tests.Persistence;
 
+[Collection(SqliteTestCollection.Name)]
 public sealed class ConCalMigrationTests : IDisposable
 {
     private const string HistoryTable = "__EFMigrationsHistory";
