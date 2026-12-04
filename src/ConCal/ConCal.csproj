@@ -25,6 +25,8 @@
 
   <!-- Phase 3 (Epic #96) LLM packages: owned by Epic #96, add PackageReferences here only -->
   <ItemGroup Label="Phase3-Llm">
+    <PackageReference Include="Google.GenAI" Version="2.2.0" />
+    <PackageReference Include="Polly.Core" Version="8.9.1" />
   </ItemGroup>
 
   <ItemGroup>
