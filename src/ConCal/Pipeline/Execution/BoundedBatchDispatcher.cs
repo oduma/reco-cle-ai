@@ -32,6 +32,10 @@ internal static class BoundedBatchDispatcher
             try
             {
                 await semaphore.WaitAsync(stageToken).ConfigureAwait(false);
+
+                // SemaphoreSlim can grant a slot released concurrently with the token's cancellation; never start a
+                // batch after cancellation (the slot is not returned: the loop ends and the semaphore is disposed).
+                stageToken.ThrowIfCancellationRequested();
             }
             catch (OperationCanceledException)
             {
