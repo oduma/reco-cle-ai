@@ -308,13 +308,63 @@ internal sealed class ConnectionsStore : IConnectionsStore
             cancellationToken);
     }
 
-    public Task<IReadOnlyDictionary<string, int>> GetArtistNameFrequenciesAsync(
-        CancellationToken cancellationToken = default) =>
-        throw new NotImplementedException();
+    public async Task<IReadOnlyDictionary<string, int>> GetArtistNameFrequenciesAsync(
+        CancellationToken cancellationToken = default)
+    {
+        await using var db = await _contextFactory.CreateDbContextAsync(cancellationToken);
+        var groups = await db.SongArtistConnections
+            .GroupBy(c => c.ArtistName)
+            .Select(g => new { g.Key, Count = g.Count() })
+            .ToListAsync(cancellationToken);
 
-    public Task<int> ApplyArtistRenamesAsync(
-        IReadOnlyDictionary<string, string> renameMap, CancellationToken cancellationToken = default) =>
-        throw new NotImplementedException();
+        var frequencies = new Dictionary<string, int>(groups.Count, StringComparer.Ordinal);
+        foreach (var group in groups)
+        {
+            frequencies.Add(group.Key, group.Count);
+        }
+
+        return frequencies;
+    }
+
+    public async Task<int> ApplyArtistRenamesAsync(
+        IReadOnlyDictionary<string, string> renameMap, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(renameMap);
+        List<KeyValuePair<string, string>> renames = [];
+        foreach (var entry in renameMap)
+        {
+            if (string.IsNullOrWhiteSpace(entry.Value))
+            {
+                throw new ArgumentException("Rename targets must not be null or whitespace.", nameof(renameMap));
+            }
+
+            if (!string.Equals(entry.Key, entry.Value, StringComparison.Ordinal))
+            {
+                renames.Add(entry);
+            }
+        }
+
+        if (renames.Count == 0)
+        {
+            return 0;
+        }
+
+        // Renames never touch the (file_path, artist_rank_order) key, so merging variants cannot collide.
+        return await WriteAsync(
+            async (db, ct) =>
+            {
+                var updated = 0;
+                foreach (var (oldName, newName) in renames)
+                {
+                    updated += await db.SongArtistConnections
+                        .Where(c => c.ArtistName == oldName)
+                        .ExecuteUpdateAsync(s => s.SetProperty(c => c.ArtistName, newName), ct);
+                }
+
+                return updated;
+            },
+            cancellationToken);
+    }
 
     public async Task<ConnectionStoreSummary> GetSummaryAsync(CancellationToken cancellationToken = default)
     {
