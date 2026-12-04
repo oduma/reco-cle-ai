@@ -1,0 +1,98 @@
+using ConCal.Abstractions;
+using ConCal.Observability.Reports;
+using ConCal.Pipeline.Execution;
+using ConCal.Pipeline.Stages;
+
+namespace ConCal.Tests.Pipeline.Stages;
+
+public sealed class StageFailureMessagesTests
+{
+    [Theory]
+    [InlineData(nameof(PipelineStage.CreditDecomposition), "Stage 1A (credits) batch 2/3 failed (HTTP 503, transient=true, retries=3): Service unavailable. Affected credits: a, b")]
+    [InlineData(nameof(PipelineStage.AlbumCurators), "Stage 1B (albums) batch 2/3 failed (HTTP 503, transient=true, retries=3): Service unavailable. Affected albums: a, b")]
+    [InlineData(nameof(PipelineStage.TrackAssembly), "Stage 1C (tracks) batch 2/3 failed (HTTP 503, transient=true, retries=3): Service unavailable. Affected tracks: a, b")]
+    public void BatchFailed_FormatsEveryStage(string stageName, string expected)
+    {
+        var ex = new LlmBatchException("Service unavailable", isTransient: true, retryCount: 3, httpStatusCode: 503);
+
+        StageFailureMessages.BatchFailed(Enum.Parse<PipelineStage>(stageName), 2, 3, ex, ["a", "b"]).Should().Be(expected);
+    }
+
+    [Fact]
+    public void BatchFailed_NullStatusPrintsNotApplicableAndNonTransientPrintsFalse()
+    {
+        var ex = new LlmBatchException("bad request", isTransient: false, retryCount: 0);
+
+        StageFailureMessages.BatchFailed(PipelineStage.CreditDecomposition, 1, 1, ex, ["k"])
+            .Should().Be("Stage 1A (credits) batch 1/1 failed (HTTP n/a, transient=false, retries=0): bad request. Affected credits: k");
+    }
+
+    [Fact]
+    public void BatchFailed_SanitizesAndTruncatesMessageAndKeys_AndNeverReadsInnerException()
+    {
+        var message = "\u001b[31mred\u001b[0m ‮evil" + new string('x', 400);
+        var ex = new LlmBatchException(message, true, 1, 500, new Exception("SENTINEL-INNER"));
+        var keys = Enumerable.Range(1, 25).Select(i => "key\u001b[1m" + i).Append(new string('y', 200));
+
+        var text = StageFailureMessages.BatchFailed(PipelineStage.AlbumCurators, 1, 1, ex, keys);
+
+        text.Should().NotContain("\u001b").And.NotContain("‮").And.NotContain("SENTINEL-INNER");
+        text.Should().Contain("): red evil" + new string('x', 289) + "...");
+        text.Should().Contain("Affected albums: key1, key2,").And.EndWith("key20, ... (+6 more)");
+    }
+
+    [Fact]
+    public void CircuitBreakerTripped_FormatsCountAndThreshold() =>
+        StageFailureMessages.CircuitBreakerTripped(2, 2).Should().Be(
+            "Circuit breaker tripped after 2 consecutive failed batches (threshold 2); no further batches will be started.");
+
+    [Theory]
+    [InlineData(nameof(PipelineStage.CreditDecomposition), "Stage 1A (credits) batch 1/4: no LLM result for 2 of 5 credits; left unresolved: a, b")]
+    [InlineData(nameof(PipelineStage.AlbumCurators), "Stage 1B (albums) batch 1/4: no LLM result for 2 of 5 albums; left unresolved: a, b")]
+    [InlineData(nameof(PipelineStage.TrackAssembly), "Stage 1C (tracks) batch 1/4: no LLM result for 2 of 5 tracks; left unresolved: a, b")]
+    public void ResultsOmitted_FormatsEveryStage(string stageName, string expected) =>
+        StageFailureMessages.ResultsOmitted(Enum.Parse<PipelineStage>(stageName), 1, 4, 5, ["a", "b"]).Should().Be(expected);
+
+    [Fact]
+    public void ResultsOmitted_SanitizesKeys() =>
+        StageFailureMessages.ResultsOmitted(PipelineStage.TrackAssembly, 1, 1, 1, ["fi\u001b[2Jle‮.mp3"])
+            .Should().EndWith("left unresolved: file.mp3");
+
+    [Theory]
+    [InlineData(nameof(PipelineStage.CreditDecomposition), "Stage 1A: nothing to resolve (all 7 credits cached)")]
+    [InlineData(nameof(PipelineStage.AlbumCurators), "Stage 1B: nothing to resolve (all 7 albums cached)")]
+    public void NothingToResolve_FormatsStage(string stageName, string expected) =>
+        StageFailureMessages.NothingToResolve(Enum.Parse<PipelineStage>(stageName), 7).Should().Be(expected);
+
+    [Fact]
+    public void NoEligibleTracks_HasFixedText() =>
+        StageFailureMessages.NoEligibleTracks.Should().Be("Stage 1C: nothing to commit (no eligible tracks)");
+
+    [Fact]
+    public void HaltReason_ShutdownWins()
+    {
+        using var shutdown = new CancellationTokenSource();
+        using var state = new PipelineRunState(shutdown.Token, 1);
+        state.RecordBatchFailure();
+        shutdown.Cancel();
+
+        StageFailureMessages.HaltReason(state).Should().Be("cancelled by user");
+    }
+
+    [Fact]
+    public void HaltReason_CircuitBreaker()
+    {
+        using var state = new PipelineRunState(CancellationToken.None, 1);
+        state.RecordBatchFailure();
+
+        StageFailureMessages.HaltReason(state).Should().Be("halted by circuit breaker");
+    }
+
+    [Fact]
+    public void UndefinedStage_Throws()
+    {
+        var act = () => StageFailureMessages.NothingToResolve((PipelineStage)99, 0);
+
+        act.Should().Throw<ArgumentOutOfRangeException>().WithParameterName("stage");
+    }
+}
