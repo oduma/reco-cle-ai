@@ -2,6 +2,7 @@ using ConCal.Abstractions;
 using ConCal.Configuration;
 using ConCal.Domain;
 using ConCal.Persistence.Entities;
+using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 
@@ -369,6 +370,7 @@ internal sealed class ConnectionsStore : IConnectionsStore
     public async Task<ConnectionStoreSummary> GetSummaryAsync(CancellationToken cancellationToken = default)
     {
         await using var db = await _contextFactory.CreateDbContextAsync(cancellationToken);
+        await using var snapshot = await BeginReadSnapshotAsync(db, cancellationToken);
         var totalSongs = await db.ProcessingStatus.CountAsync(cancellationToken);
         var processedSongs = await db.ProcessingStatus.CountAsync(p => p.Processed == Processed, cancellationToken);
         var pendingSongs = await db.ProcessingStatus.CountAsync(p => p.Processed == Pending, cancellationToken);
@@ -394,6 +396,18 @@ internal sealed class ConnectionsStore : IConnectionsStore
 
         Directory.CreateDirectory(directory);
         return directory;
+    }
+
+    /// <summary>
+    /// Starts a deferred (<c>BEGIN</c>) transaction so a multi-query read sees one consistent WAL snapshot while
+    /// writers keep committing. It takes no write lock and is never committed; disposal simply ends it.
+    /// </summary>
+    private static async Task<SqliteTransaction> BeginReadSnapshotAsync(ConCalDbContext db, CancellationToken cancellationToken)
+    {
+        await db.Database.OpenConnectionAsync(cancellationToken);
+        var transaction = ((SqliteConnection)db.Database.GetDbConnection()).BeginTransaction(deferred: true);
+        await db.Database.UseTransactionAsync(transaction, cancellationToken);
+        return transaction;
     }
 
     /// <summary>
