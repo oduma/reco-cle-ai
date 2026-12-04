@@ -1,0 +1,7 @@
+3) What you should configure locally after signup
+Preferred approach — environment variable
+Google’s quickstart and key guide assume you set the key as an environment variable named:
+GEMINI_API_KEY
+Their SDKs will automatically pick it up if it is set. [ai.google.dev], [ai.google.dev]
+Alternative approach
+You can also pass the key explicitly in code, but Google says that hardcoding is okay only for very initial testing and is not secure for normal development. [ai.google.dev], [ai.google.dev]

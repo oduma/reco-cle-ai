@@ -1,0 +1,10 @@
+AIzaSyDsHBO6R1gWMB2aErqd0F524946m6RbAs4
+gemini-2.5-flash
+https://generativelanguage.googleapis.com
+http://localhost:11434
+llama3.1:8b
+gemma4:e4b
+a18827a8707f61f5b4b4339e25e442b8
+https://ws.audioscrobbler.com/2.0/
+C:\Users\scien\.config\Clementine\clementine.db
+C:\Program Files (x86)\Clementine\Clementine.exe

@@ -14,14 +14,13 @@ if ($mainRoot -eq $currentRoot) {
 
 $filesToCopy = @(
     ".env",
-    ".env.local",
-    "src\server\Reco.Api\appsettings.Development.json"
+    "appsettings.Development.json"
 )
 
 foreach ($relPath in $filesToCopy) {
     $src = Join-Path $mainRoot $relPath
     $dst = Join-Path $currentRoot $relPath
-    if ((Test-Path $src -PathType Leaf) -and -not (Test-Path $dst)) {
+    if ((Test-Path $src) -and -not (Test-Path $dst)) {
         $dstDir = Split-Path -Parent $dst
         if (-not (Test-Path $dstDir)) {
             New-Item -ItemType Directory -Path $dstDir -Force | Out-Null
