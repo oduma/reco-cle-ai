@@ -1,4 +1,3 @@
-using System.Text.Json;
 using ConCal.Llm.Parsing;
 
 namespace ConCal.Tests.Llm.Parsing;
@@ -40,14 +39,14 @@ public class LlmResponseParserEnvelopeTests
 
     [Theory]
     [MemberData(nameof(InvalidJson))]
-    public void Parse_InvalidOrTruncatedJson_ThrowsInvalidJsonWithJsonExceptionInner(ParserOperation operation, string? text)
+    public void Parse_InvalidOrTruncatedJson_ThrowsInvalidJsonWithoutInner(ParserOperation operation, string? text)
     {
         var ex = ParserHarness.Invoking(operation, text, OneId)
             .Should().ThrowExactly<LlmResponseValidationException>().Which;
 
         ex.Message.Should().Be("invalid JSON");
         ex.Category.Should().Be("invalid JSON");
-        ex.InnerException.Should().BeAssignableTo<JsonException>();
+        ex.InnerException.Should().BeNull("JsonException messages echo response content");
     }
 
     public static TheoryData<ParserOperation, string?> NonObjectRoots() =>

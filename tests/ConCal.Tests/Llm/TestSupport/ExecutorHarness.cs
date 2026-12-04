@@ -1,4 +1,3 @@
-using System.Text.Json;
 using ConCal.Configuration;
 using ConCal.Llm.Parsing;
 using ConCal.Llm.Resilience;
@@ -78,8 +77,14 @@ internal sealed class ExecutorHarness
     /// <summary>Awaits completion with the real-time safety cap, so a hung pipeline fails loudly.</summary>
     public Task<T> Finish<T>(Task<T> task) => task.WaitAsync(Clock.SafetyCap);
 
+    /// <summary>
+    /// Mirrors the real transport: an HTTP-status failure carries no inner exception (the SDK error echoes the
+    /// response body), while a no-response network failure keeps its <see cref="HttpRequestException"/>.
+    /// </summary>
     public static GeminiTransportException Http(int? status, string? retryAfter = null, string innerMessage = "inner") =>
-        new(status, retryAfter, new HttpRequestException(innerMessage));
+        status is null
+            ? new(null, retryAfter, new HttpRequestException(innerMessage))
+            : new(status, retryAfter);
 
     /// <summary>Builds a fresh failure exception of the named kind (theory-friendly).</summary>
     public static Exception Failure(string kind, string innerMessage = "inner") => kind switch
@@ -87,7 +92,7 @@ internal sealed class ExecutorHarness
         "transport-network" => Http(null, innerMessage: innerMessage),
         "http-request" => new HttpRequestException(innerMessage),
         "io" => new IOException(innerMessage),
-        "validation" => new LlmResponseValidationException("invalid JSON", new JsonException(innerMessage)),
+        "validation" => new LlmResponseValidationException("invalid JSON"),
         "unexpected" => new InvalidOperationException(innerMessage),
         _ => Http(int.Parse(kind, System.Globalization.CultureInfo.InvariantCulture), innerMessage: innerMessage),
     };
@@ -161,6 +166,9 @@ internal sealed class ScriptedAttempt
 
         return this;
     }
+
+    /// <summary>Runs an arbitrary step (e.g. cancel the caller's token, then throw).</summary>
+    public ScriptedAttempt Then(Func<CancellationToken, Task<string>> step) => Add(step);
 
     public ScriptedAttempt Succeed(string value = "ok") => Add(_ => Task.FromResult(value));
 

@@ -40,6 +40,10 @@ public class LlmResponseParserLeakTests
 
             data.Add(operation, $"{{\"{Sentinel}\":", [1]);
             data.Add(operation, Sentinel, [1]);
+
+            // System.Text.Json echoes an invalid literal's full text in JsonException.Message.
+            data.Add(operation, "t" + Sentinel, [1]);
+            data.Add(operation, $"{{\"items\":[f{Sentinel}]}}", [1]);
             data.Add(operation, $"\"{Sentinel}\"", [1]);
             data.Add(operation, $"{{\"items\":\"{Sentinel}\"}}", [1]);
             data.Add(operation, $"{{\"items\":[\"{Sentinel}\"]}}", [1]);
@@ -63,6 +67,8 @@ public class LlmResponseParserLeakTests
 
         ex.Message.Should().NotContain(Sentinel);
         ex.Message.Should().NotContain("987654");
+        ex.ToString().Should().NotContain(Sentinel, "the full exception chain must not echo the body either");
+        ex.ToString().Should().NotContain("987654");
         ex.Message.Should().BeOneOf(SafeCategories);
         ex.Category.Should().Be(ex.Message);
     }

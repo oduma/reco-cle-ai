@@ -13,8 +13,9 @@ namespace ConCal.Llm.Resilience;
 /// <remarks>
 /// Each attempt first waits for a throttle slot (outside the attempt budget), then runs under a per-attempt timeout on
 /// the injected <see cref="TimeProvider"/>. Retry delays honour a parsed <c>Retry-After</c> for that retry only, and
-/// otherwise use <see cref="BackoffCalculator"/>. Caller cancellation, <see cref="MissingGeminiApiKeyException"/> and
-/// <see cref="ArgumentException"/> propagate unwrapped; every other failure becomes a leak-free
+/// otherwise use <see cref="BackoffCalculator"/>. An <see cref="OperationCanceledException"/> raised while the caller's
+/// token is cancelled, <see cref="MissingGeminiApiKeyException"/> and <see cref="ArgumentException"/> propagate
+/// unwrapped; every other failure (even one racing a caller cancellation) becomes a leak-free
 /// <see cref="LlmBatchException"/>.
 /// </remarks>
 internal sealed class LlmResilientExecutor
@@ -60,8 +61,8 @@ internal sealed class LlmResilientExecutor
                 callerToken).ConfigureAwait(false);
             return (value, attempts - 1);
         }
-        catch (Exception ex) when (!callerToken.IsCancellationRequested
-            && ex is not (MissingGeminiApiKeyException or ArgumentException))
+        catch (Exception ex) when (ex is not (MissingGeminiApiKeyException or ArgumentException)
+            && !(ex is OperationCanceledException && callerToken.IsCancellationRequested))
         {
             var failure = LlmFailureClassifier.Classify(ex);
             var retries = attempts - 1;

@@ -93,9 +93,10 @@ internal static class LlmResponseParser
         {
             return JsonDocument.Parse(text);
         }
-        catch (JsonException ex)
+        catch (JsonException)
         {
-            throw new LlmResponseValidationException("invalid JSON", ex);
+            // The JsonException is deliberately dropped: its message echoes response content.
+            throw new LlmResponseValidationException("invalid JSON");
         }
     }
 

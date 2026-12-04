@@ -7,9 +7,9 @@ namespace ConCal.Tests.Llm.Gateway;
 
 /// <summary>
 /// Issue #121 / Epic #96 AC-14 (FR-8.2, CN-4): across every failure path of the DI-composed gateway over the real
-/// transport, <see cref="LlmBatchException.Message"/> never carries the API key (even when the fake SDK error body
-/// echoes it), any system prompt line, any input credit/album/title, or the raw response body - but it does name the
-/// operation.
+/// transport, neither <see cref="LlmBatchException.Message"/> nor the full <c>ToString()</c> chain carries the API key
+/// (even when the fake SDK error body echoes it), any system prompt line, any input credit/album/title, or the raw
+/// response body - but the message does name the operation.
 /// </summary>
 public class ConCalLlmRedactionTests
 {
@@ -39,7 +39,8 @@ public class ConCalLlmRedactionTests
             await Task.Delay(Timeout.InfiniteTimeSpan, ct);
             throw new Xunit.Sdk.XunitException("unreachable");
         }),
-        "network-exhausted" => RecordingHttpMessageHandler.Throwing(new HttpRequestException(Leaky)),
+        // A real HttpRequestException (no response received) carries no body; it is kept as the inner cause.
+        "network-exhausted" => RecordingHttpMessageHandler.Throwing(new HttpRequestException("Connection refused")),
         "invalid-json-exhausted" => new RecordingHttpMessageHandler(
             (_, _) => Task.FromResult(GatewayComposition.GeminiText("{ not json " + Leaky))),
         "id-mismatch-exhausted" => new RecordingHttpMessageHandler(
@@ -97,15 +98,39 @@ public class ConCalLlmRedactionTests
 
         var ex = (await act.Should().ThrowExactlyAsync<LlmBatchException>()).Which;
         ex.Message.Should().Contain(name);
+        var chain = ex.ToString();
         foreach (var fragment in ForbiddenFragments())
         {
             ex.Message.Should().NotContain(fragment);
+            chain.Should().NotContain(fragment, "the full exception chain (inner exceptions included) must be leak-free");
         }
 
         var expectedRetries = kind == "400" ? 0 : composition.MaxRetries;
         ex.RetryCount.Should().Be(expectedRetries);
         ex.IsTransient.Should().Be(kind != "400");
         handler.CallCount.Should().Be(expectedRetries + 1);
+    }
+
+    [Theory]
+    [InlineData(GatewayCase.Credits)]
+    [InlineData(GatewayCase.Albums)]
+    [InlineData(GatewayCase.Titles)]
+    public async Task NetworkFailure_LeakyInnerText_NeverReachesTheMessage(string name)
+    {
+        var @case = GatewayCase.Get(name);
+        var handler = RecordingHttpMessageHandler.Throwing(new HttpRequestException(Leaky));
+        using var composition = new GatewayComposition(handler);
+
+        var run = composition.Start(@case, BatchKind.Sentinel);
+        await composition.Clock.AdvanceWhenPendingAsync(GatewayComposition.FirstBackoff, run);
+        var act = () => composition.Finish(run);
+
+        var ex = (await act.Should().ThrowExactlyAsync<LlmBatchException>()).Which;
+        ex.Message.Should().Contain(name);
+        foreach (var fragment in ForbiddenFragments())
+        {
+            ex.Message.Should().NotContain(fragment);
+        }
     }
 
     [Theory]

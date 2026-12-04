@@ -1,4 +1,3 @@
-using System.Text.Json;
 using ConCal.Llm.Parsing;
 
 namespace ConCal.Tests.Llm.Parsing;
@@ -32,15 +31,14 @@ public class LlmResponseValidationExceptionTests
     }
 
     [Fact]
-    public void Ctor_WithInnerJsonException_KeepsInnerButNeverCopiesItsMessage()
+    public void Type_HasNoConstructorAcceptingAnInnerException()
     {
-        var inner = new JsonException(Sentinel);
+        // System.Text.Json messages echo offending characters and property paths from the response body, so a
+        // JsonException must never be chained where ex.ToString() would surface it.
+        var parameters = typeof(LlmResponseValidationException)
+            .GetConstructors(System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic)
+            .SelectMany(c => c.GetParameters());
 
-        var ex = new LlmResponseValidationException("invalid JSON", inner);
-
-        ex.Category.Should().Be("invalid JSON");
-        ex.Message.Should().Be("invalid JSON");
-        ex.Message.Should().NotContain(Sentinel);
-        ex.InnerException.Should().BeSameAs(inner);
+        parameters.Should().OnlyContain(p => p.ParameterType == typeof(string));
     }
 }

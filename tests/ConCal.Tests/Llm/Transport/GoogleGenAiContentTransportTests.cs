@@ -2,7 +2,6 @@ using System.Net;
 using ConCal.Configuration;
 using ConCal.Llm.Transport;
 using ConCal.Tests.Llm.TestSupport;
-using Google.GenAI;
 using Google.GenAI.Types;
 
 namespace ConCal.Tests.Llm.Transport;
@@ -259,7 +258,7 @@ public class GoogleGenAiContentTransportTests
         var ex = (await act.Should().ThrowExactlyAsync<GeminiTransportException>()).Which;
         ex.HttpStatusCode.Should().Be(503);
         ex.RetryAfter.Should().BeNull();
-        ex.InnerException.Should().BeOfType<ServerError>().Which.StatusCode.Should().Be(503);
+        ex.InnerException.Should().BeNull("the SDK ApiException echoes the provider response body");
         handler.CallCount.Should().Be(1, "the SDK's hidden retries must be disabled (Attempts = 1)");
     }
 
@@ -273,7 +272,7 @@ public class GoogleGenAiContentTransportTests
         var ex = (await act.Should().ThrowExactlyAsync<GeminiTransportException>()).Which;
         ex.HttpStatusCode.Should().Be(429);
         ex.RetryAfter.Should().Be("12");
-        ex.InnerException.Should().BeOfType<ClientError>();
+        ex.InnerException.Should().BeNull();
         handler.CallCount.Should().Be(1);
     }
 
@@ -298,7 +297,7 @@ public class GoogleGenAiContentTransportTests
 
         var ex = (await act.Should().ThrowExactlyAsync<GeminiTransportException>()).Which;
         ex.HttpStatusCode.Should().Be(400);
-        ex.InnerException.Should().BeOfType<ClientError>().Which.StatusCode.Should().Be(400);
+        ex.InnerException.Should().BeNull();
     }
 
     [Fact]
@@ -442,6 +441,29 @@ public class GoogleGenAiContentTransportTests
         var ex = (await act.Should().ThrowExactlyAsync<GeminiTransportException>()).Which;
         ex.Message.Should().NotContain(SentinelKey).And.NotContain(SentinelBody);
         ex.Message.Should().Be($"Gemini request failed with HTTP {(int)status}.");
+        ex.ToString().Should().NotContain(SentinelKey).And.NotContain(SentinelBody).And.NotContain(Payload);
+    }
+
+    [Fact]
+    public async Task NetworkFailure_RealisticInner_FullChainNeverContainsKeyBodyOrPayload()
+    {
+        var handler = RecordingHttpMessageHandler.Throwing(new HttpRequestException("Connection refused"));
+
+        var act = () => Generate(Create(GuardReturning(), handler));
+
+        var ex = (await act.Should().ThrowExactlyAsync<GeminiTransportException>()).Which;
+        ex.InnerException.Should().BeOfType<HttpRequestException>();
+        ex.ToString().Should().NotContain(SentinelKey).And.NotContain(SentinelBody).And.NotContain(Payload);
+    }
+
+    // ------------------------------------------------------------------ production handler
+
+    [Fact]
+    public void CreateDefaultHandler_RecyclesPooledConnections_SoDnsChangesAreHonoured()
+    {
+        using var handler = GoogleGenAiContentTransport.CreateDefaultHandler();
+
+        handler.PooledConnectionLifetime.Should().Be(TimeSpan.FromMinutes(5));
     }
 
     [Fact]

@@ -1,5 +1,4 @@
 using System.Net;
-using System.Text.Json;
 using ConCal.Llm.Parsing;
 using ConCal.Llm.Resilience;
 using ConCal.Tests.Llm.TestSupport;
@@ -54,7 +53,7 @@ public class LlmFailureClassifierTests
             "timeout-rejected" => new TimeoutRejectedException(Sentinel, inner),
             "operation-canceled" => new OperationCanceledException(Sentinel, inner),
             "task-canceled" => new TaskCanceledException(Sentinel, inner),
-            "validation" => new LlmResponseValidationException(arg!, new JsonException(Sentinel)),
+            "validation" => new LlmResponseValidationException(arg!),
             _ => new InvalidOperationException(Sentinel, inner),
         };
     }

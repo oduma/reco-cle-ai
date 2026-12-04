@@ -22,7 +22,7 @@ internal sealed class GoogleGenAiContentTransport : IGeminiContentTransport
 
     /// <summary>Production constructor: talks to the network through a <see cref="SocketsHttpHandler"/>.</summary>
     public GoogleGenAiContentTransport(IGeminiApiKeyGuard guard)
-        : this(guard, () => new SocketsHttpHandler())
+        : this(guard, CreateDefaultHandler)
     {
     }
 
@@ -52,13 +52,20 @@ internal sealed class GoogleGenAiContentTransport : IGeminiContentTransport
         }
         catch (ApiException ex)
         {
-            throw new GeminiTransportException(ex.StatusCode, slot.RetryAfter, ex);
+            // ApiException.Message echoes the provider response body: keep only status + Retry-After, never the cause.
+            throw new GeminiTransportException(ex.StatusCode, slot.RetryAfter);
         }
         catch (HttpRequestException ex)
         {
             throw new GeminiTransportException((int?)ex.StatusCode, slot.RetryAfter, ex);
         }
     }
+
+    /// <summary>The production primary handler; pooled connections are recycled so DNS changes are honoured.</summary>
+    internal static SocketsHttpHandler CreateDefaultHandler() => new()
+    {
+        PooledConnectionLifetime = TimeSpan.FromMinutes(5),
+    };
 
     private Client GetOrCreateClient()
     {

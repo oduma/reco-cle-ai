@@ -309,6 +309,29 @@ public class LlmResilientExecutorTests
     }
 
     [Fact]
+    public async Task CallerCancelledConcurrentlyWithNonCancellationFailure_IsWrapped_AndNotRetried()
+    {
+        var h = new ExecutorHarness();
+        using var cts = new CancellationTokenSource();
+        var raced = ExecutorHarness.Http(503);
+        h.Attempt.Fail(ExecutorHarness.Http(503)).Then(async _ =>
+        {
+            await cts.CancelAsync();
+            throw raced;
+        }).Succeed();
+
+        var run = h.Run(cts.Token);
+        await h.AdvanceWhenPendingAsync(S(1));
+
+        var ex = await run.Invoking(h.Finish).Should().ThrowExactlyAsync<LlmBatchException>();
+        ex.Which.Should().BeEquivalentTo(new { IsTransient = true, RetryCount = 1, HttpStatusCode = (int?)503 });
+        ex.Which.Message.Should().Be(Expected(1, "HTTP 503"));
+        ex.Which.InnerException.Should().BeSameAs(raced);
+        h.Clock.Advance(TimeSpan.FromHours(1));
+        h.Attempt.Dispatches.Should().HaveCount(2, "a cancelled caller is never retried");
+    }
+
+    [Fact]
     public async Task CallerCancelledDuringBackoff_ThrowsUnwrapped_WithNoFurtherAttempts()
     {
         var h = new ExecutorHarness();
@@ -395,14 +418,15 @@ public class LlmResilientExecutorTests
     }
 
     [Theory]
-    [InlineData("503", true, "HTTP 503")]
-    [InlineData("transport-network", true, "network error")]
-    [InlineData("http-request", true, "network error")]
-    [InlineData("io", true, "network error")]
-    [InlineData("validation", true, "invalid JSON response: invalid JSON")]
-    [InlineData("400", false, "HTTP 400")]
-    [InlineData("unexpected", false, "unexpected error")]
-    public async Task ExceptionMessage_NeverContainsInnerExceptionText(string kind, bool transient, string category)
+    [InlineData("503", true, "HTTP 503", false)]
+    [InlineData("transport-network", true, "network error", true)]
+    [InlineData("http-request", true, "network error", true)]
+    [InlineData("io", true, "network error", true)]
+    [InlineData("validation", true, "invalid JSON response: invalid JSON", false)]
+    [InlineData("400", false, "HTTP 400", false)]
+    [InlineData("unexpected", false, "unexpected error", true)]
+    public async Task ExceptionMessage_NeverContainsInnerExceptionText(
+        string kind, bool transient, string category, bool causeTextInChain)
     {
         var h = new ExecutorHarness(o => o.Retry.MaxRetries = 0);
         h.Attempt.Fail(ExecutorHarness.Failure(kind, ExecutorHarness.Sentinel));
@@ -411,6 +435,13 @@ public class LlmResilientExecutorTests
 
         ex.Which.IsTransient.Should().Be(transient);
         ex.Which.Message.Should().Be(Expected(0, category)).And.NotContain(ExecutorHarness.Sentinel);
-        ex.Which.ToString().Should().Contain(ExecutorHarness.Sentinel, "the cause stays reachable only as the inner exception");
+        if (causeTextInChain)
+        {
+            ex.Which.ToString().Should().Contain(ExecutorHarness.Sentinel, "the cause stays reachable only as the inner exception");
+        }
+        else
+        {
+            ex.Which.ToString().Should().NotContain(ExecutorHarness.Sentinel, "body-echoing causes are never chained");
+        }
     }
 }

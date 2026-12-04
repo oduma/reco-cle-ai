@@ -1,10 +1,12 @@
 namespace ConCal.Llm.Transport;
 
 /// <summary>
-/// Normalized, leak-free Gemini transport failure. The message is fixed and never echoes the original
-/// exception, which may carry the response body; the original is kept only as <see cref="Exception.InnerException"/>.
+/// Normalized, leak-free Gemini transport failure. The message is fixed and never echoes the original exception.
+/// An SDK <c>ApiException</c> (whose message echoes the provider response body) is never chained, so the inner
+/// exception is <see langword="null"/> for HTTP-status failures; only a no-response network failure
+/// (<see cref="HttpRequestException"/>, which carries no body) is kept as <see cref="Exception.InnerException"/>.
 /// </summary>
-internal sealed class GeminiTransportException(int? httpStatusCode, string? retryAfter, Exception innerException)
+internal sealed class GeminiTransportException(int? httpStatusCode, string? retryAfter, Exception? innerException = null)
     : Exception(BuildMessage(httpStatusCode), innerException)
 {
     /// <summary>The HTTP status code, or <see langword="null"/> when no response was received.</summary>

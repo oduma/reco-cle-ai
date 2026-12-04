@@ -47,6 +47,20 @@ public class GeminiTransportExceptionTests
     }
 
     [Theory]
+    [InlineData(503, "7", "Gemini request failed with HTTP 503.")]
+    [InlineData(null, null, "Gemini request failed without an HTTP response.")]
+    public void Ctor_WithoutInner_HasNullInnerException(int? status, string? retryAfter, string expectedMessage)
+    {
+        var ex = new GeminiTransportException(status, retryAfter);
+
+        ex.HttpStatusCode.Should().Be(status);
+        ex.RetryAfter.Should().Be(retryAfter);
+        ex.Message.Should().Be(expectedMessage);
+        ex.InnerException.Should().BeNull();
+        ex.ToString().Should().NotContain(Sentinel);
+    }
+
+    [Theory]
     [InlineData(429)]
     [InlineData(null)]
     public void Message_NeverCopiesInnerExceptionText(int? status)
