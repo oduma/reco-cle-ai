@@ -60,6 +60,42 @@ public sealed class DatabasePathResolverTests : IDisposable
         }.ToJsonString());
     }
 
+    [Fact]
+    public void RootRelativePath_IsAnchoredToTheBaseDirectoryRoot_NotTheWorkingDirectory()
+    {
+        const string raw = @"\data\x.db";
+        var root = new JsonObject { ["Database"] = new JsonObject { ["OutputDbPath"] = raw } };
+
+        Resolve(root);
+
+        // Windows: "\data\x.db" is rooted but not fully qualified (its drive would come from the working directory).
+        // Elsewhere it is an ordinary relative file name. Either way it must end up fully qualified against _dir.
+        var expected = OperatingSystem.IsWindows()
+            ? Path.Combine(Path.GetPathRoot(_dir.Path)!, "data", "x.db")
+            : Path.Combine(_dir.Path, raw);
+        var resolved = root["Database"]!["OutputDbPath"]!.GetValue<string>();
+        resolved.Should().Be(expected);
+        Path.IsPathFullyQualified(resolved).Should().BeTrue();
+    }
+
+    [Fact]
+    public void DriveRelativePath_IsAnchoredToTheBaseDirectory_NotTheWorkingDirectory()
+    {
+        // Same drive letter as the base directory (Windows) so the expectation is deterministic.
+        var raw = (OperatingSystem.IsWindows() ? _dir.Path[..1] : "C") + @":data\x.db";
+        var root = new JsonObject { ["Database"] = new JsonObject { ["ClementineDbPath"] = raw } };
+
+        Resolve(root);
+
+        // Windows: "C:data\x.db" is relative to drive C's current directory; elsewhere it is a relative file name.
+        var expected = OperatingSystem.IsWindows()
+            ? Path.Combine(_dir.Path, "data", "x.db")
+            : Path.Combine(_dir.Path, raw);
+        var resolved = root["Database"]!["ClementineDbPath"]!.GetValue<string>();
+        resolved.Should().Be(expected);
+        Path.IsPathFullyQualified(resolved).Should().BeTrue();
+    }
+
     [Theory]
     [InlineData("""{ "Other": 1 }""")]
     [InlineData("""{ "Database": 5 }""")]

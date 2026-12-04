@@ -35,7 +35,8 @@ internal static class DatabasePathResolver
         var trimmed = raw.Trim();
         try
         {
-            var resolved = Path.IsPathRooted(trimmed) ? trimmed : Path.GetFullPath(trimmed, baseDirectory);
+            // Not IsPathRooted: on Windows "C:x.db" and "\x.db" are rooted yet resolved against the working directory.
+            var resolved = Path.IsPathFullyQualified(trimmed) ? trimmed : Path.GetFullPath(trimmed, baseDirectory);
             database.SetAt(index, JsonValue.Create(resolved));
         }
         catch (ArgumentException)

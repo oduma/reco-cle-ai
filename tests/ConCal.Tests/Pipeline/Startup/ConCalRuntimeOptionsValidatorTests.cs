@@ -8,6 +8,7 @@ namespace ConCal.Tests.Pipeline.Startup;
 public sealed class ConCalRuntimeOptionsValidatorTests
 {
     private const string ModelError = "Llm:Model may only contain ASCII letters, digits, '.', '_' and '-'.";
+    private const string ModelLengthError = "Llm:Model must be at most 128 characters long.";
     private const string TimeoutError = "Llm:RequestTimeoutSeconds must be less than or equal to 600.";
     private const string RetriesError = "Llm:Retry:MaxRetries must be less than or equal to 10.";
     private const string BackoffError = "Llm:Retry:MaxBackoffMs must be less than or equal to 300000.";
@@ -71,6 +72,25 @@ public sealed class ConCalRuntimeOptionsValidatorTests
     [InlineData(null)]
     public void BlankModel_IsLeftToPhase1(string? model)
         => _validator.Validate(null, WithModel(model!)).Succeeded.Should().BeTrue();
+
+    [Theory]
+    [InlineData(128, true)]
+    [InlineData(129, false)]
+    public void ModelLength_Bound(int length, bool valid)
+    {
+        ConCalRuntimeOptionsValidator.MaxModelLength.Should().Be(128);
+
+        AssertBound(WithModel(new string('m', length)), valid, ModelLengthError);
+    }
+
+    [Fact]
+    public void OverlongIllegalModel_ReportsBothProblems()
+        => _validator.Validate(null, WithModel(new string('m', 128) + "/")).Failures.Should()
+            .Equal(ModelLengthError, ModelError);
+
+    [Fact]
+    public void OverlongBlankModel_IsLeftToPhase1()
+        => _validator.Validate(null, WithModel(new string(' ', 200))).Succeeded.Should().BeTrue();
 
     [Theory]
     [InlineData(600, true)]

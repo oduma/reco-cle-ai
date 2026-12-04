@@ -5,10 +5,11 @@ namespace ConCal.Pipeline.Startup;
 
 /// <summary>
 /// Runtime safety bounds on top of <see cref="ConCalOptionsValidator"/>. Null options/sections and blank values are
-/// left to the Phase 1 validator so each problem is reported exactly once.
+/// left to the Phase 1 validator so each problem is reported exactly once (a blank model is checked by Phase 1 only).
 /// </summary>
 internal sealed class ConCalRuntimeOptionsValidator : IValidateOptions<ConCalOptions>
 {
+    public const int MaxModelLength = 128;
     public const int MaxRequestTimeoutSeconds = 600;
     public const int MaxRetries = 10;
     public const int MaxBackoffMs = 300_000;
@@ -24,9 +25,17 @@ internal sealed class ConCalRuntimeOptionsValidator : IValidateOptions<ConCalOpt
         }
 
         List<string> errors = [];
-        if (!IsLegalModel(llm.Model))
+        if (!string.IsNullOrWhiteSpace(llm.Model))
         {
-            errors.Add($"{LlmKey}:{nameof(llm.Model)} may only contain ASCII letters, digits, '.', '_' and '-'.");
+            if (llm.Model.Length > MaxModelLength)
+            {
+                errors.Add($"{LlmKey}:{nameof(llm.Model)} must be at most {MaxModelLength} characters long.");
+            }
+
+            if (!IsLegalModel(llm.Model))
+            {
+                errors.Add($"{LlmKey}:{nameof(llm.Model)} may only contain ASCII letters, digits, '.', '_' and '-'.");
+            }
         }
 
         RequireAtMost(errors, llm.RequestTimeoutSeconds, MaxRequestTimeoutSeconds, $"{LlmKey}:{nameof(llm.RequestTimeoutSeconds)}");
@@ -39,14 +48,8 @@ internal sealed class ConCalRuntimeOptionsValidator : IValidateOptions<ConCalOpt
         return errors.Count > 0 ? ValidateOptionsResult.Fail(errors) : ValidateOptionsResult.Success;
     }
 
-    /// <summary>A blank model is legal here; Phase 1 reports it as empty.</summary>
-    private static bool IsLegalModel(string? model)
+    private static bool IsLegalModel(string model)
     {
-        if (string.IsNullOrWhiteSpace(model))
-        {
-            return true;
-        }
-
         foreach (var c in model)
         {
             if (!char.IsAsciiLetterOrDigit(c) && c is not ('.' or '_' or '-'))

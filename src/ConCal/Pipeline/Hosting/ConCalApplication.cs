@@ -18,6 +18,9 @@ internal static class ConCalApplication
     public const string UsageMessage =
         "ConCal takes no command-line arguments. It reads appsettings.json and the optional appsettings.Local.json next to the executable, and GEMINI_API_KEY from the environment.";
 
+    public const string UnbindableConfigurationMessage =
+        "Configuration could not be bound: a setting in appsettings.json / appsettings.Local.json has a value of the wrong type.";
+
     private const int MaxMessageLength = 500;
 
     public static async Task<int> RunAsync(string[] args, ConCalRunEnvironment env)
@@ -42,6 +45,20 @@ internal static class ConCalApplication
             return ExitCodes.StartupFailure;
         }
 
+        try
+        {
+            return await RunLoadedAsync(env, loaded).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            // Anything outside the pipeline run itself (container build, signal wiring, teardown): one safe line, no stack.
+            WriteFailure(env.Stderr, ex);
+            return ExitCodes.StartupFailure;
+        }
+    }
+
+    private static async Task<int> RunLoadedAsync(ConCalRunEnvironment env, LoadedConfiguration loaded)
+    {
         await using var provider = BuildServiceProvider(env, loaded);
         if (!PassesStartupGuards(provider, env.Stderr))
         {
@@ -57,8 +74,7 @@ internal static class ConCalApplication
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !coordinator.Token.IsCancellationRequested)
         {
-            env.Stderr.WriteLine(
-                $"ConCal failed: {ex.GetType().Name}: {ConsoleTextSanitizer.Sanitize(ex.Message, MaxMessageLength)}");
+            WriteFailure(env.Stderr, ex);
             return ExitCodes.RuntimeFailure;
         }
         catch (OperationCanceledException)
@@ -67,6 +83,10 @@ internal static class ConCalApplication
             return ExitCodes.Cancelled;
         }
     }
+
+    /// <summary>Type name plus the sanitized, truncated message only — never the stack trace or inner exceptions.</summary>
+    private static void WriteFailure(TextWriter stderr, Exception ex) =>
+        stderr.WriteLine($"ConCal failed: {ex.GetType().Name}: {ConsoleTextSanitizer.Sanitize(ex.Message, MaxMessageLength)}");
 
     private static ServiceProvider BuildServiceProvider(ConCalRunEnvironment env, LoadedConfiguration loaded)
     {
@@ -99,10 +119,11 @@ internal static class ConCalApplication
 
             return false;
         }
-        catch (InvalidOperationException ex)
+        catch (InvalidOperationException)
         {
             // The configuration binder throws this for a value that cannot be converted (e.g. text for a number).
-            stderr.WriteLine($"Configuration could not be bound: {ConsoleTextSanitizer.Sanitize(ex.Message, MaxMessageLength)}");
+            // Its message quotes the raw value, so a fixed message is printed instead.
+            stderr.WriteLine(UnbindableConfigurationMessage);
             return false;
         }
 

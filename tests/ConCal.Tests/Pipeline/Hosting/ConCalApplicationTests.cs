@@ -114,18 +114,20 @@ public sealed class ConCalApplicationTests : IDisposable
     }
 
     [Fact]
-    public async Task UnbindableValue_Returns2_WithASafeSingleLine_AndNoIo()
+    public async Task UnbindableValue_Returns2_WithAFixedMessage_ThatNeverEchoesTheValue_AndNoIo()
     {
+        const string sentinelValue = "UNBINDABLE-SENTINEL-VALUE";
         _fixture.WriteBase(HostingFixture.ValidConfig);
-        _fixture.WriteLocal("""{ "Llm": { "MaxConcurrency": "lots\u001b[2J" } }""");
+        _fixture.WriteLocal($$"""{ "Llm": { "MaxConcurrency": "{{sentinelValue}}\u001b[2J" } }""");
 
         var exitCode = await _fixture.RunAsync();
 
         exitCode.Should().Be(ExitCodes.StartupFailure);
-        _fixture.Err.Should().StartWith("Configuration could not be bound: ");
-        _fixture.Err.Should().Contain("Llm:MaxConcurrency");
-        _fixture.Err.Should().NotContain("\u001b").And.NotContain("   at ");
-        _fixture.Err.TrimEnd().Split(Environment.NewLine).Should().ContainSingle();
+        _fixture.Err.Should().Be(ConCalApplication.UnbindableConfigurationMessage + Environment.NewLine);
+        ConCalApplication.UnbindableConfigurationMessage.Should().Be(
+            "Configuration could not be bound: a setting in appsettings.json / appsettings.Local.json has a value of the wrong type.");
+        _fixture.Err.Should().NotContain(sentinelValue).And.NotContain("\u001b").And.NotContain("   at ");
+        _fixture.Out.Should().NotContain(sentinelValue);
         _fixture.Signals.RegisterCount.Should().Be(0);
         AssertNoPortIoAndNoNewFiles(ConfigFile, LocalConfigFile);
     }
@@ -317,6 +319,65 @@ public sealed class ConCalApplicationTests : IDisposable
         exitCode.Should().Be(ExitCodes.Cancelled);
         _fixture.Err.Should().BeEmpty();
         reporter.ReceivedWithAnyArgs().Write(default, default!);
+    }
+
+    // ---- Unexpected failures outside the pipeline run ---------------------------------------------------------
+
+    [Fact]
+    public async Task ThrowingServiceRegistration_Returns2_WithOneSanitizedLine_AndNoStack()
+    {
+        _fixture.WriteBase(HostingFixture.ValidConfig);
+        _fixture.ExtraServices = _ => throw new InvalidOperationException(
+            "hook\u001b[2J" + new string('x', 800), new InvalidOperationException("INNER-DETAIL"));
+
+        var exitCode = await _fixture.RunAsync();
+
+        exitCode.Should().Be(ExitCodes.StartupFailure);
+        _fixture.Err.Should().Be(
+            "ConCal failed: InvalidOperationException: hook" + new string('x', 493) + "..." + Environment.NewLine);
+        _fixture.Err.Should().NotContain("   at ").And.NotContain("INNER-DETAIL").And.NotContain("\u001b");
+        _fixture.Out.Should().BeEmpty();
+        _fixture.Signals.RegisterCount.Should().Be(0);
+        AssertNoPortIoAndNoNewFiles(ConfigFile);
+    }
+
+    [Fact]
+    public async Task ThrowingSignalRegistration_Returns2_WithOneSanitizedLine_AndNeverRunsThePipeline()
+    {
+        _fixture.WriteBase(HostingFixture.ValidConfig);
+        var signals = Substitute.For<IShutdownSignalSource>();
+        signals.Register(Arg.Any<Func<bool>>()).Returns(_ => throw new PlatformNotSupportedException("no signals"));
+
+        var exitCode = await ConCalApplication.RunAsync([], _fixture.CreateEnvironment() with { ShutdownSignals = signals });
+
+        exitCode.Should().Be(ExitCodes.StartupFailure);
+        _fixture.Err.Should().Be("ConCal failed: PlatformNotSupportedException: no signals" + Environment.NewLine);
+        _fixture.Err.Should().NotContain("   at ");
+        AssertNoPortIoAndNoNewFiles(ConfigFile);
+    }
+
+    [Fact]
+    public async Task ThrowingProviderDisposal_Returns2_WithOneSanitizedLine_AndNoStack()
+    {
+        _fixture.WriteBase(HostingFixture.ValidConfig);
+        _fixture.ExtraServices = services => services.Replace(
+            ServiceDescriptor.Singleton<IGeminiApiKeyGuard, KeylessGuardWithThrowingDisposal>());
+
+        var exitCode = await _fixture.RunAsync();
+
+        exitCode.Should().Be(ExitCodes.StartupFailure);
+        _fixture.Err.Should().Be(
+            new MissingGeminiApiKeyException().Message + Environment.NewLine
+            + "ConCal failed: InvalidOperationException: dispose failed" + Environment.NewLine);
+        _fixture.Err.Should().NotContain("   at ");
+        AssertNoPortIoAndNoNewFiles(ConfigFile);
+    }
+
+    private sealed class KeylessGuardWithThrowingDisposal : IGeminiApiKeyGuard, IAsyncDisposable
+    {
+        public string GetRequiredApiKey() => throw new MissingGeminiApiKeyException();
+
+        public ValueTask DisposeAsync() => throw new InvalidOperationException("dispose failed");
     }
 
     // ---- Argument guards --------------------------------------------------------------------------------------
