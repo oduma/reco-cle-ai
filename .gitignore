@@ -12,3 +12,8 @@ obj/
 # Local secrets & overrides
 .env
 appsettings.Development.json
+
+# ConCal Windows packaging (Epic #133)
+windows/dist/ConCal/
+**/appsettings.Local.json
+music_connections.db*
