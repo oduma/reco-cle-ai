@@ -1,6 +1,0 @@
-Here are the details of your new API account.
-
-Application name	RECO-CLE-AI
-API key	a18827a8707f61f5b4b4339e25e442b8
-Shared secret	4921a4fcde5bec22193b722e32635757
-Registered to	scentMaster

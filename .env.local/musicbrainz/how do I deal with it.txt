@@ -1,4 +1,0 @@
-3) You must identify your app properly
-The important setup task is to choose a proper User-Agent, for example something like:
-RECO-CIF-AI/0.1.0 ( your-email@example.com )
-MusicBrainz’s docs say the User-Agent must be meaningful, and their rate-limiting guidance specifically recommends providing meaningful User-Agent strings as part of being a good citizen when using the web service.

@@ -2,6 +2,8 @@
 .depviz/state.db
 .depviz/cache/
 .depviz/sync/
+z-ai-comm
+.env.local
 
 # .NET & IDE
 bin/
