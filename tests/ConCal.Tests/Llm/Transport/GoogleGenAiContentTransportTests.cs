@@ -1,4 +1,7 @@
 using System.Net;
+using System.Net.Http.Headers;
+using System.Text;
+using System.Text.Json;
 using ConCal.Configuration;
 using ConCal.Llm.Transport;
 using ConCal.Tests.Llm.TestSupport;
@@ -432,16 +435,195 @@ public class GoogleGenAiContentTransportTests
     [InlineData(HttpStatusCode.BadRequest, "INVALID_ARGUMENT")]
     [InlineData((HttpStatusCode)429, "RESOURCE_EXHAUSTED")]
     [InlineData(HttpStatusCode.ServiceUnavailable, "UNAVAILABLE")]
-    public async Task TransportExceptionMessage_NeverContainsKeyOrResponseBody(HttpStatusCode status, string apiStatus)
+    [InlineData(HttpStatusCode.Forbidden, "PERMISSION_DENIED")]
+    public async Task TransportExceptionMessage_NeverContainsKeyOrRawBody(HttpStatusCode status, string apiStatus)
     {
-        var handler = RecordingHttpMessageHandler.Error(status, apiStatus, SentinelBody + " key " + SentinelKey);
+        var body = JsonSerializer.Serialize(new
+        {
+            error = new { code = (int)status, message = "echo key " + SentinelKey, status = apiStatus, details = new[] { SentinelBody } },
+            raw = SentinelBody,
+        });
+        var handler = RecordingHttpMessageHandler.RawError(status, body);
 
         var act = () => Generate(Create(GuardReturning(), handler));
 
         var ex = (await act.Should().ThrowExactlyAsync<GeminiTransportException>()).Which;
+        ex.Message.Should().Be($"Gemini request failed with HTTP {(int)status} ({apiStatus}): echo key [REDACTED].");
         ex.Message.Should().NotContain(SentinelKey).And.NotContain(SentinelBody);
-        ex.Message.Should().Be($"Gemini request failed with HTTP {(int)status}.");
+        ex.InnerException.Should().BeNull();
         ex.ToString().Should().NotContain(SentinelKey).And.NotContain(SentinelBody).And.NotContain(Payload);
+    }
+
+    // ------------------------------------------------------------------ Epic #138 FR-1: provider detail
+
+    private const string LeakedMessage = "Your API key was reported as leaked. Please use another API key.";
+
+    [Fact]
+    public async Task GenerateAsync_Http403StructuredError_SurfacesSafeProviderDetail()
+    {
+        var handler = RecordingHttpMessageHandler.Error(HttpStatusCode.Forbidden, "PERMISSION_DENIED", LeakedMessage);
+
+        var act = () => Generate(Create(GuardReturning(), handler));
+
+        var ex = (await act.Should().ThrowExactlyAsync<GeminiTransportException>()).Which;
+        ex.HttpStatusCode.Should().Be(403);
+        ex.ProviderStatus.Should().Be("PERMISSION_DENIED");
+        ex.ProviderMessage.Should().Be(LeakedMessage);
+        ex.InnerException.Should().BeNull();
+        ex.Message.Should().Contain("HTTP 403 (PERMISSION_DENIED): " + LeakedMessage).And.NotContain("..");
+    }
+
+    [Fact]
+    public async Task GenerateAsync_ProblemJsonStatusOnly_SurfacesStatus()
+    {
+        var handler = RecordingHttpMessageHandler.RawError(
+            HttpStatusCode.NotFound, "{\"error\":{\"code\":404,\"status\":\"NOT_FOUND\"}}", "application/problem+json");
+
+        var act = () => Generate(Create(GuardReturning(), handler));
+
+        var ex = (await act.Should().ThrowExactlyAsync<GeminiTransportException>()).Which;
+        ex.HttpStatusCode.Should().Be(404);
+        ex.ProviderStatus.Should().Be("NOT_FOUND");
+        ex.ProviderMessage.Should().BeNull();
+        ex.Message.Should().Be("Gemini request failed with HTTP 404 (NOT_FOUND).");
+    }
+
+    [Fact]
+    public async Task GenerateAsync_MessageOnly_SurfacesMessage()
+    {
+        var handler = RecordingHttpMessageHandler.RawError(
+            HttpStatusCode.Unauthorized, "{\"error\":{\"code\":401,\"message\":\"Request had invalid credentials\"}}");
+
+        var act = () => Generate(Create(GuardReturning(), handler));
+
+        var ex = (await act.Should().ThrowExactlyAsync<GeminiTransportException>()).Which;
+        ex.ProviderStatus.Should().BeNull();
+        ex.Message.Should().Be("Gemini request failed with HTTP 401: Request had invalid credentials.");
+    }
+
+    [Fact]
+    public async Task GenerateAsync_NonSeekableStreamBody_StillYieldsRealStatusAndDetail()
+    {
+        var body = "{\"error\":{\"code\":403,\"message\":\"" + LeakedMessage + "\",\"status\":\"PERMISSION_DENIED\"}}";
+        var handler = new RecordingHttpMessageHandler((_, _) =>
+        {
+            var content = new StreamContent(new ForwardOnlyStream(Encoding.UTF8.GetBytes(body)));
+            content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.Forbidden) { Content = content });
+        });
+
+        var act = () => Generate(Create(GuardReturning(), handler));
+
+        var ex = (await act.Should().ThrowExactlyAsync<GeminiTransportException>()).Which;
+        ex.HttpStatusCode.Should().Be(403);
+        ex.ProviderStatus.Should().Be("PERMISSION_DENIED");
+        ex.ProviderMessage.Should().Be(LeakedMessage);
+    }
+
+    [Theory]
+    [InlineData("text/html", "<html>SENTINEL-BODY-a77f02-do-not-leak</html>")]
+    [InlineData("text/plain", "SENTINEL-BODY-a77f02-do-not-leak")]
+    [InlineData(null, "SENTINEL-BODY-a77f02-do-not-leak")]
+    [InlineData("application/json", "{ broken SENTINEL-BODY-a77f02-do-not-leak")]
+    [InlineData("application/json", "{\"error\":\"SENTINEL-BODY-a77f02-do-not-leak\"}")]
+    public async Task GenerateAsync_UnstructuredErrorBodies_NeverLeak_AndKeepStatus(string? mediaType, string body)
+    {
+        var handler = RecordingHttpMessageHandler.RawError(HttpStatusCode.Forbidden, body, mediaType);
+
+        var act = () => Generate(Create(GuardReturning(), handler));
+
+        var ex = (await act.Should().ThrowExactlyAsync<GeminiTransportException>()).Which;
+        ex.HttpStatusCode.Should().Be(403);
+        ex.ProviderStatus.Should().BeNull();
+        ex.ProviderMessage.Should().BeNull();
+        ex.InnerException.Should().BeNull();
+        ex.Message.Should().Be("Gemini request failed with HTTP 403.");
+        ex.ToString().Should().NotContain(SentinelBody);
+    }
+
+    [Fact]
+    public async Task GenerateAsync_OversizedJsonError_NeverLeaks_AndKeepsStatus()
+    {
+        var body = "{\"error\":{\"code\":403,\"message\":\"" + SentinelBody + new string('x', 17_000)
+                   + "\",\"status\":\"PERMISSION_DENIED\"}}";
+        var handler = RecordingHttpMessageHandler.RawError(HttpStatusCode.Forbidden, body);
+
+        var act = () => Generate(Create(GuardReturning(), handler));
+
+        var ex = (await act.Should().ThrowExactlyAsync<GeminiTransportException>()).Which;
+        ex.HttpStatusCode.Should().Be(403);
+        ex.ProviderStatus.Should().BeNull();
+        ex.ProviderMessage.Should().BeNull();
+        ex.ToString().Should().NotContain(SentinelBody);
+    }
+
+    [Fact]
+    public async Task GenerateAsync_RedactsKey_AndCallsGuardOncePerClient()
+    {
+        var guard = GuardReturning();
+        var handler = RecordingHttpMessageHandler.Error(
+            HttpStatusCode.Forbidden, "PERMISSION_DENIED", new string('a', 190) + SentinelKey + " tail");
+        var transport = Create(guard, handler);
+
+        var first = () => Generate(transport);
+        var ex1 = (await first.Should().ThrowExactlyAsync<GeminiTransportException>()).Which;
+        var second = () => Generate(transport);
+        var ex2 = (await second.Should().ThrowExactlyAsync<GeminiTransportException>()).Which;
+
+        foreach (var ex in new[] { ex1, ex2 })
+        {
+            ex.ProviderMessage.Should().Be(new string('a', 190) + "[REDACT...");
+            ex.ToString().Should().NotContain(SentinelKey[..8]);
+        }
+
+        guard.Received(1).GetRequiredApiKey();
+    }
+
+    [Fact]
+    public async Task GenerateAsync_StructuredErrorThenNetworkFailure_NoStaleDetail()
+    {
+        var calls = 0;
+        var handler = new RecordingHttpMessageHandler((_, _) =>
+            Interlocked.Increment(ref calls) == 1
+                ? Task.FromResult(RecordingHttpMessageHandler.GeminiError(HttpStatusCode.Forbidden, "PERMISSION_DENIED", "denied"))
+                : Task.FromResult(RecordingHttpMessageHandler.Raw(HttpStatusCode.BadGateway, "<html/>", "text/html")));
+        var transport = Create(GuardReturning(), handler);
+
+        var first = () => Generate(transport);
+        (await first.Should().ThrowExactlyAsync<GeminiTransportException>()).Which.ProviderStatus.Should().Be("PERMISSION_DENIED");
+        var second = () => Generate(transport);
+        var ex = (await second.Should().ThrowExactlyAsync<GeminiTransportException>()).Which;
+
+        ex.HttpStatusCode.Should().Be(502);
+        ex.ProviderStatus.Should().BeNull();
+        ex.ProviderMessage.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task GenerateAsync_NetworkFailure_HasNoProviderDetail()
+    {
+        var handler = RecordingHttpMessageHandler.Throwing(new HttpRequestException("down"));
+
+        var act = () => Generate(Create(GuardReturning(), handler));
+
+        var ex = (await act.Should().ThrowExactlyAsync<GeminiTransportException>()).Which;
+        ex.ProviderStatus.Should().BeNull();
+        ex.ProviderMessage.Should().BeNull();
+    }
+
+    private sealed class ForwardOnlyStream(byte[] bytes) : MemoryStream(bytes)
+    {
+        public override bool CanSeek => false;
+
+        public override long Length => throw new NotSupportedException();
+
+        public override long Position
+        {
+            get => throw new NotSupportedException();
+            set => throw new NotSupportedException();
+        }
+
+        public override long Seek(long offset, SeekOrigin loc) => throw new NotSupportedException();
     }
 
     [Fact]
