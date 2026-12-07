@@ -4,6 +4,8 @@
 .depviz/sync/
 z-ai-comm
 .env.local
+/windows/dist/
+
 
 # .NET & IDE
 bin/
