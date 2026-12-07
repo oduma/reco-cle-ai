@@ -151,4 +151,91 @@ public sealed class PipelineRunStateTests
 
         again.Should().NotThrow();
     }
+
+    // ------------------------------------------------------------------ Epic #138 FR-3.2: fatal halt
+
+    [Fact]
+    public void RecordFatalBatchFailure_HaltsImmediately_WithFatalReason()
+    {
+        using var state = new PipelineRunState(CancellationToken.None, 5);
+
+        state.RecordFatalBatchFailure().Should().BeTrue();
+
+        state.ConsecutiveFailures.Should().Be(1);
+        state.IsFatalErrorHalted.Should().BeTrue();
+        state.IsCircuitBreakerTripped.Should().BeFalse();
+        state.IsHalted.Should().BeTrue();
+        state.StageToken.IsCancellationRequested.Should().BeTrue();
+    }
+
+    [Fact]
+    public void RecordFatalBatchFailure_SecondCall_ReturnsFalse()
+    {
+        using var state = new PipelineRunState(CancellationToken.None, 5);
+
+        state.RecordFatalBatchFailure().Should().BeTrue();
+        state.RecordFatalBatchFailure().Should().BeFalse();
+
+        state.ConsecutiveFailures.Should().Be(2);
+        state.IsFatalErrorHalted.Should().BeTrue();
+    }
+
+    [Fact]
+    public void FatalAfterBreakerTripped_ReturnsFalse_AndKeepsBreakerReason()
+    {
+        using var state = new PipelineRunState(CancellationToken.None, 1);
+
+        state.RecordBatchFailure().Should().BeTrue();
+        state.RecordFatalBatchFailure().Should().BeFalse();
+
+        state.IsCircuitBreakerTripped.Should().BeTrue();
+        state.IsFatalErrorHalted.Should().BeFalse();
+    }
+
+    [Fact]
+    public void ThresholdAfterFatal_ReturnsFalse_AndKeepsFatalReason()
+    {
+        using var state = new PipelineRunState(CancellationToken.None, 2);
+
+        state.RecordFatalBatchFailure().Should().BeTrue();
+        state.RecordBatchFailure().Should().BeFalse("the threshold is reached but the run already halted");
+
+        state.ConsecutiveFailures.Should().Be(2);
+        state.IsFatalErrorHalted.Should().BeTrue();
+        state.IsCircuitBreakerTripped.Should().BeFalse();
+    }
+
+    [Fact]
+    public void ShutdownOnly_IsNotFatal()
+    {
+        using var shutdown = new CancellationTokenSource();
+        using var state = new PipelineRunState(shutdown.Token, 3);
+
+        shutdown.Cancel();
+
+        state.IsFatalErrorHalted.Should().BeFalse();
+        state.IsHalted.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task ConcurrentFatalAndThresholdFailures_ExactlyOneCallerSeesTrue()
+    {
+        using var state = new PipelineRunState(CancellationToken.None, 1);
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        var callers = Enumerable.Range(0, 32)
+            .Select(i => Task.Run(async () =>
+            {
+                await gate.Task;
+                return i % 2 == 0 ? state.RecordFatalBatchFailure() : state.RecordBatchFailure();
+            }))
+            .ToArray();
+        gate.SetResult();
+
+        var results = await Task.WhenAll(callers);
+
+        results.Count(won => won).Should().Be(1);
+        (state.IsFatalErrorHalted ^ state.IsCircuitBreakerTripped).Should().BeTrue("halt reasons are mutually exclusive");
+        state.ConsecutiveFailures.Should().Be(32);
+    }
 }

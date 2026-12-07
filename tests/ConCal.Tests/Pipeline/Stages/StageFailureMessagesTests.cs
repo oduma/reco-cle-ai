@@ -118,6 +118,44 @@ public sealed class StageFailureMessagesTests
     }
 
     [Fact]
+    public void HaltReason_FatalError()
+    {
+        using var state = new PipelineRunState(CancellationToken.None, 5);
+        state.RecordFatalBatchFailure();
+
+        StageFailureMessages.HaltReason(state).Should().Be("halted by fatal LLM error");
+    }
+
+    [Fact]
+    public void HaltReason_ShutdownWinsOverFatalError()
+    {
+        using var shutdown = new CancellationTokenSource();
+        using var state = new PipelineRunState(shutdown.Token, 5);
+        state.RecordFatalBatchFailure();
+        shutdown.Cancel();
+
+        StageFailureMessages.HaltReason(state).Should().Be("cancelled by user");
+    }
+
+    [Theory]
+    [InlineData(401, "Run halted immediately on fatal HTTP 401 (authentication/permission error); check GEMINI_API_KEY and Gemini API access before retrying. No further batches will be started.")]
+    [InlineData(403, "Run halted immediately on fatal HTTP 403 (authentication/permission error); check GEMINI_API_KEY and Gemini API access before retrying. No further batches will be started.")]
+    [InlineData(404, "Run halted immediately on fatal HTTP 404 (model/endpoint not found); verify Llm:Model in configuration before retrying. No further batches will be started.")]
+    public void FatalErrorHalted_IsActionable(int status, string expected) =>
+        StageFailureMessages.FatalErrorHalted(status).Should().Be(expected);
+
+    [Theory]
+    [InlineData(401, true)]
+    [InlineData(403, true)]
+    [InlineData(404, true)]
+    [InlineData(400, false)]
+    [InlineData(429, false)]
+    [InlineData(500, false)]
+    [InlineData(null, false)]
+    public void IsFatalStatus_OnlyAuthPermissionAndNotFound(int? status, bool expected) =>
+        StageFailureMessages.IsFatalStatus(status).Should().Be(expected);
+
+    [Fact]
     public void UndefinedStage_Throws()
     {
         var act = () => StageFailureMessages.NothingToResolve((PipelineStage)99, 0);

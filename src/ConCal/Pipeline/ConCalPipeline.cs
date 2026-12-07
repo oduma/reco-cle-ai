@@ -15,7 +15,8 @@ namespace ConCal.Pipeline;
 
 /// <summary>
 /// The end-to-end run: read the Clementine library (before the output store is touched, so a missing library
-/// creates no files), sync and plan, write the Startup Summary, run Stages 1A, 1B and 1C behind the upstream guard,
+/// creates no files), sync and plan, write the Startup Summary, run Stages 1A, 1B and 1C behind the upstream guard
+/// (a fatal HTTP 401/403/404 or the circuit breaker halts the run at once),
 /// decide the outcome, run or skip Pass 2, and write the Final Run Report.
 /// </summary>
 internal sealed class ConCalPipeline(
@@ -148,23 +149,17 @@ internal sealed class ConCalPipeline(
         }
     }
 
-    /// <summary>First match wins: shutdown, circuit breaker, failed batches or remaining pending, then success.</summary>
-    private static RunOutcome DecideOutcome(PipelineRunState state, RunTally tally)
+    /// <summary>
+    /// First match wins: shutdown, fatal LLM error, circuit breaker, failed batches or remaining pending, then success.
+    /// </summary>
+    private static RunOutcome DecideOutcome(PipelineRunState state, RunTally tally) => state switch
     {
-        if (state.IsShutdownRequested)
-        {
-            return RunOutcome.CancelledByUser;
-        }
-
-        if (state.IsCircuitBreakerTripped)
-        {
-            return RunOutcome.HaltedByCircuitBreaker;
-        }
-
-        return tally.FailedBatches > 0 || tally.RemainingPending(fallback: 0) > 0
-            ? RunOutcome.CompletedWithErrors
-            : RunOutcome.Completed;
-    }
+        { IsShutdownRequested: true } => RunOutcome.CancelledByUser,
+        { IsFatalErrorHalted: true } => RunOutcome.HaltedByFatalError,
+        { IsCircuitBreakerTripped: true } => RunOutcome.HaltedByCircuitBreaker,
+        _ when tally.FailedBatches > 0 || tally.RemainingPending(fallback: 0) > 0 => RunOutcome.CompletedWithErrors,
+        _ => RunOutcome.Completed,
+    };
 
     private async Task<Pass2Status> RunOrSkipPass2Async(RunOutcome outcome, ConCalOptions config, CancellationToken shutdownToken)
     {
@@ -172,6 +167,7 @@ internal sealed class ConCalPipeline(
         {
             RunOutcome.CancelledByUser => Pass2Status.SkippedCancelledByUser,
             RunOutcome.HaltedByCircuitBreaker => Pass2Status.SkippedHaltedByCircuitBreaker,
+            RunOutcome.HaltedByFatalError => Pass2Status.SkippedHaltedByFatalError,
             RunOutcome.CompletedWithErrors => Pass2Status.SkippedIncompletePass1,
             _ => config.Normalization.RunPass2OnCompletion ? Pass2Status.Completed : Pass2Status.DisabledByConfiguration,
         };

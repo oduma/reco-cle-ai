@@ -107,6 +107,9 @@ internal sealed class ProgressFormatter
     public string FormatCircuitBreakerHeadline() =>
         "Run halted by circuit breaker: too many consecutive LLM batch failures. See the Final Run Report below.";
 
+    public string FormatFatalErrorHeadline() =>
+        "Run halted by fatal LLM error: non-transient provider rejection. See the Final Run Report below.";
+
     public IReadOnlyList<string> FormatFinalReport(FinalRunReport report)
     {
         ArgumentNullException.ThrowIfNull(report);
@@ -144,6 +147,7 @@ internal sealed class ProgressFormatter
         Pass2Status.SkippedCancelledByUser => "run cancelled by user",
         Pass2Status.SkippedHaltedByCircuitBreaker => "run halted by circuit breaker",
         Pass2Status.SkippedIncompletePass1 => "Pass 1 incomplete, pending tracks remain",
+        Pass2Status.SkippedHaltedByFatalError => "run halted by fatal LLM error",
         _ => throw new ArgumentOutOfRangeException(nameof(status), status, "Undefined Pass 2 status."),
     };
 
@@ -153,6 +157,7 @@ internal sealed class ProgressFormatter
         RunOutcome.CompletedWithErrors => "Completed with errors",
         RunOutcome.HaltedByCircuitBreaker => "Halted by circuit breaker",
         RunOutcome.CancelledByUser => "Cancelled by user",
+        RunOutcome.HaltedByFatalError => "Halted by fatal LLM error",
         _ => throw new ArgumentOutOfRangeException(nameof(outcome), outcome, "Undefined run outcome."),
     };
 }

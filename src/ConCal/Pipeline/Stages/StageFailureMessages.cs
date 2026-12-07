@@ -21,8 +21,23 @@ internal static class StageFailureMessages
     private const int MaxKeyLength = 120;
     private static readonly CultureInfo Invariant = CultureInfo.InvariantCulture;
 
-    public static string HaltReason(PipelineRunState state) =>
-        state.IsShutdownRequested ? "cancelled by user" : "halted by circuit breaker";
+    public static string HaltReason(PipelineRunState state) => state switch
+    {
+        { IsShutdownRequested: true } => "cancelled by user",
+        { IsFatalErrorHalted: true } => "halted by fatal LLM error",
+        _ => "halted by circuit breaker",
+    };
+
+    /// <summary>
+    /// HTTP 401/403 (authentication, permission, revoked key) and 404 (unknown model or endpoint) reject every batch
+    /// identically, so they halt the run at once instead of feeding the consecutive-failure breaker.
+    /// </summary>
+    public static bool IsFatalStatus(int? httpStatusCode) => httpStatusCode is 401 or 403 or 404;
+
+    public static string FatalErrorHalted(int httpStatusCode) => httpStatusCode == 404
+        ? "Run halted immediately on fatal HTTP 404 (model/endpoint not found); verify Llm:Model in configuration before retrying. No further batches will be started."
+        : string.Create(Invariant,
+            $"Run halted immediately on fatal HTTP {httpStatusCode} (authentication/permission error); check GEMINI_API_KEY and Gemini API access before retrying. No further batches will be started.");
 
     public static string NothingToResolve(PipelineStage stage, int cachedCount)
     {

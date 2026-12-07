@@ -93,6 +93,22 @@ public sealed class RunReportWriterTests
     }
 
     [Fact]
+    public void WriteFinalReport_HaltedByFatalError_WritesFatalHeadlineFirst()
+    {
+        var report = ReportSamples.FinalReport(RunOutcome.HaltedByFatalError, Pass2Status.SkippedHaltedByFatalError);
+
+        CreateWriter().WriteFinalReport(report);
+
+        var entries = _reporter.Entries;
+        entries[0].Should().Be((ConCalLogLevel.Error,
+            "Run halted by fatal LLM error: non-transient provider rejection. See the Final Run Report below."));
+        entries.Skip(1).Should().OnlyContain(e => e.Level == ConCalLogLevel.Information);
+        entries.Skip(1).Select(e => e.Message).Should().Equal(_formatter.FormatFinalReport(report));
+        entries.Skip(1).Select(e => e.Message).Should().Contain("  Outcome                 : Halted by fatal LLM error")
+            .And.Contain("  Pass 2                  : skipped (run halted by fatal LLM error)");
+    }
+
+    [Fact]
     public void WriteLine_PassesThroughToReporter()
     {
         CreateWriter().WriteLine(ConCalLogLevel.Warning, "careful");

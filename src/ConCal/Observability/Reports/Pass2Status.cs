@@ -8,4 +8,5 @@ internal enum Pass2Status
     SkippedCancelledByUser,
     SkippedHaltedByCircuitBreaker,
     SkippedIncompletePass1,
+    SkippedHaltedByFatalError,
 }
