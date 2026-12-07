@@ -7,7 +7,8 @@ namespace ConCal.Pipeline.Stages;
 
 /// <summary>
 /// The per-batch mechanics shared by Stages 1A, 1B and 1C: invoke the gateway on the stage token, classify the
-/// outcome (success, user/breaker cancellation, <see cref="LlmBatchException"/>), feed the circuit breaker and
+/// outcome (success, user/breaker cancellation, <see cref="LlmBatchException"/>), feed the circuit breaker (or halt the
+/// run immediately on a fatal HTTP 401/403/404) and
 /// record each completed batch in <see cref="StageTelemetry"/> before notifying the <see cref="StageProgressTracker"/>.
 /// One instance serves one stage run.
 /// </summary>
@@ -45,7 +46,14 @@ internal sealed class StageBatchRunner(
             writer.WriteLine(
                 ConCalLogLevel.Error,
                 StageFailureMessages.BatchFailed(stage, batchNumber, telemetry.TotalBatches, ex, affectedKeys));
-            if (state.RecordBatchFailure())
+            if (StageFailureMessages.IsFatalStatus(ex.HttpStatusCode))
+            {
+                if (state.RecordFatalBatchFailure())
+                {
+                    writer.WriteLine(ConCalLogLevel.Critical, StageFailureMessages.FatalErrorHalted(ex.HttpStatusCode!.Value));
+                }
+            }
+            else if (state.RecordBatchFailure())
             {
                 writer.WriteLine(
                     ConCalLogLevel.Critical,

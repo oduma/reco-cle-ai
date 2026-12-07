@@ -67,11 +67,13 @@ internal sealed class LlmResilientExecutor
             var failure = LlmFailureClassifier.Classify(ex);
             var retries = attempts - 1;
             throw new LlmBatchException(
-                $"{operationName} failed after {retries} retries: {failure.Category}.",
+                $"{operationName} failed after {retries} retries: {failure.Describe()}",
                 failure.IsRetryable,
                 retries,
                 failure.HttpStatusCode,
-                ex);
+                ex,
+                failure.ProviderStatus,
+                failure.ProviderMessage);
         }
     }
 

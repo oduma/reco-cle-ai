@@ -45,13 +45,22 @@ internal sealed class RunReportWriter
     public void WritePass2Skipped(Pass2Status status) =>
         _reporter.Write(ConCalLogLevel.Information, _formatter.FormatPass2Skipped(status));
 
-    /// <summary>Writes the Final Run Report, preceded by an <c>Error</c> headline when the circuit breaker halted the run.</summary>
+    /// <summary>
+    /// Writes the Final Run Report, preceded by an <c>Error</c> headline when the circuit breaker or a fatal LLM error
+    /// halted the run.
+    /// </summary>
     public void WriteFinalReport(FinalRunReport report)
     {
         var lines = _formatter.FormatFinalReport(report);
-        if (report.Outcome == RunOutcome.HaltedByCircuitBreaker)
+        var headline = report.Outcome switch
         {
-            _reporter.Write(ConCalLogLevel.Error, _formatter.FormatCircuitBreakerHeadline());
+            RunOutcome.HaltedByCircuitBreaker => _formatter.FormatCircuitBreakerHeadline(),
+            RunOutcome.HaltedByFatalError => _formatter.FormatFatalErrorHeadline(),
+            _ => null,
+        };
+        if (headline is not null)
+        {
+            _reporter.Write(ConCalLogLevel.Error, headline);
         }
 
         WriteBlock(lines);

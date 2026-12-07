@@ -37,8 +37,37 @@ public sealed class StageFailureMessagesTests
         var text = StageFailureMessages.BatchFailed(PipelineStage.AlbumCurators, 1, 1, ex, keys);
 
         text.Should().NotContain("\u001b").And.NotContain("‮").And.NotContain("SENTINEL-INNER");
-        text.Should().Contain("): red evil" + new string('x', 289) + "...");
+        text.Should().Contain("): red evil" + new string('x', 289) + "... Affected albums:");
+        text.Should().NotContain("....");
         text.Should().Contain("Affected albums: key1, key2,").And.EndWith("key20, ... (+6 more)");
+    }
+
+    [Theory]
+    [InlineData("DecomposeCredits failed after 0 retries: HTTP 403.", "DecomposeCredits failed after 0 retries: HTTP 403. Affected")]
+    [InlineData("HTTP 403.", "HTTP 403. Affected")]
+    [InlineData("DecomposeCredits failed after 0 retries: HTTP 403 (PERMISSION_DENIED): Your API key was reported as leaked. Please use another API key.",
+        "DecomposeCredits failed after 0 retries: HTTP 403 (PERMISSION_DENIED): Your API key was reported as leaked. Please use another API key. Affected")]
+    [InlineData("no punctuation", "no punctuation. Affected")]
+    [InlineData("ellipsis...", "ellipsis... Affected")]
+    public void BatchFailed_NeverDoublesThePeriod(string message, string expectedFragment)
+    {
+        var ex = new LlmBatchException(message, isTransient: false, retryCount: 0, httpStatusCode: 403);
+
+        var text = StageFailureMessages.BatchFailed(PipelineStage.CreditDecomposition, 1, 10, ex, ["k"]);
+
+        text.Should().Contain("): " + expectedFragment).And.NotContain("....").And.NotContain(". . Affected");
+    }
+
+    [Fact]
+    public void BatchFailed_LiveForbiddenExample_MatchesSpec()
+    {
+        var ex = new LlmBatchException(
+            "DecomposeCredits failed after 0 retries: HTTP 403 (PERMISSION_DENIED): Your API key was reported as leaked. Please use another API key.",
+            isTransient: false, retryCount: 0, httpStatusCode: 403);
+
+        StageFailureMessages.BatchFailed(PipelineStage.CreditDecomposition, 1, 10, ex, ["a"]).Should().Be(
+            "Stage 1A (credits) batch 1/10 failed (HTTP 403, transient=false, retries=0): DecomposeCredits failed after 0 retries: "
+            + "HTTP 403 (PERMISSION_DENIED): Your API key was reported as leaked. Please use another API key. Affected credits: a");
     }
 
     [Fact]
@@ -87,6 +116,44 @@ public sealed class StageFailureMessagesTests
 
         StageFailureMessages.HaltReason(state).Should().Be("halted by circuit breaker");
     }
+
+    [Fact]
+    public void HaltReason_FatalError()
+    {
+        using var state = new PipelineRunState(CancellationToken.None, 5);
+        state.RecordFatalBatchFailure();
+
+        StageFailureMessages.HaltReason(state).Should().Be("halted by fatal LLM error");
+    }
+
+    [Fact]
+    public void HaltReason_ShutdownWinsOverFatalError()
+    {
+        using var shutdown = new CancellationTokenSource();
+        using var state = new PipelineRunState(shutdown.Token, 5);
+        state.RecordFatalBatchFailure();
+        shutdown.Cancel();
+
+        StageFailureMessages.HaltReason(state).Should().Be("cancelled by user");
+    }
+
+    [Theory]
+    [InlineData(401, "Run halted immediately on fatal HTTP 401 (authentication/permission error); check GEMINI_API_KEY and Gemini API access before retrying. No further batches will be started.")]
+    [InlineData(403, "Run halted immediately on fatal HTTP 403 (authentication/permission error); check GEMINI_API_KEY and Gemini API access before retrying. No further batches will be started.")]
+    [InlineData(404, "Run halted immediately on fatal HTTP 404 (model/endpoint not found); verify Llm:Model in configuration before retrying. No further batches will be started.")]
+    public void FatalErrorHalted_IsActionable(int status, string expected) =>
+        StageFailureMessages.FatalErrorHalted(status).Should().Be(expected);
+
+    [Theory]
+    [InlineData(401, true)]
+    [InlineData(403, true)]
+    [InlineData(404, true)]
+    [InlineData(400, false)]
+    [InlineData(429, false)]
+    [InlineData(500, false)]
+    [InlineData(null, false)]
+    public void IsFatalStatus_OnlyAuthPermissionAndNotFound(int? status, bool expected) =>
+        StageFailureMessages.IsFatalStatus(status).Should().Be(expected);
 
     [Fact]
     public void UndefinedStage_Throws()

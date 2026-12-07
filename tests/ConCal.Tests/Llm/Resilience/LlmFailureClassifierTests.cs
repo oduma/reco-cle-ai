@@ -65,4 +65,28 @@ public class LlmFailureClassifierTests
         // Exact equality also proves the category never echoes the sentinel exception text.
         LlmFailureClassifier.Classify(Build(kind)).Should().Be(new LlmFailure(retryable, status, category));
     }
+
+    [Fact]
+    public void Classify_TransportWithProviderDetail_CarriesIt()
+    {
+        var ex = new ConCal.Llm.Transport.GeminiTransportException(
+            403, null, providerStatus: "PERMISSION_DENIED", providerMessage: "Key leaked.");
+
+        LlmFailureClassifier.Classify(ex)
+            .Should().Be(new LlmFailure(false, 403, "HTTP 403", "PERMISSION_DENIED", "Key leaked."));
+    }
+
+    [Theory]
+    [InlineData(null, null, null, "timeout", "timeout.")]
+    [InlineData(403, null, null, "HTTP 403", "HTTP 403.")]
+    [InlineData(403, "PERMISSION_DENIED", "Key leaked.", "HTTP 403", "HTTP 403 (PERMISSION_DENIED): Key leaked.")]
+    [InlineData(403, "PERMISSION_DENIED", "Key leaked", "HTTP 403", "HTTP 403 (PERMISSION_DENIED): Key leaked.")]
+    [InlineData(403, "PERMISSION_DENIED", "Cut...", "HTTP 403", "HTTP 403 (PERMISSION_DENIED): Cut...")]
+    [InlineData(404, "NOT_FOUND", null, "HTTP 404", "HTTP 404 (NOT_FOUND).")]
+    [InlineData(401, null, "Bad creds", "HTTP 401", "HTTP 401: Bad creds.")]
+    public void Describe_EndsWithExactlyOnePeriod(
+        int? status, string? providerStatus, string? providerMessage, string category, string expected)
+    {
+        new LlmFailure(false, status, category, providerStatus, providerMessage).Describe().Should().Be(expected);
+    }
 }

@@ -10,7 +10,8 @@ namespace ConCal.Llm.Transport;
 /// </summary>
 /// <remarks>
 /// The API key is obtained only from <see cref="IGeminiApiKeyGuard"/>, lazily on the first call, and is sent by the
-/// SDK as the <c>x-goog-api-key</c> header. The SDK's hidden retries are disabled so that retry policy stays with the
+/// SDK as the <c>x-goog-api-key</c> header; the same key is handed to <see cref="RetryAfterCapturingHandler"/> so it
+/// is redacted from any captured provider error message. The SDK's hidden retries are disabled so that retry policy stays with the
 /// caller. Nothing in this layer logs headers, prompts, or bodies.
 /// </remarks>
 internal sealed class GoogleGenAiContentTransport : IGeminiContentTransport
@@ -52,8 +53,13 @@ internal sealed class GoogleGenAiContentTransport : IGeminiContentTransport
         }
         catch (ApiException ex)
         {
-            // ApiException.Message echoes the provider response body: keep only status + Retry-After, never the cause.
-            throw new GeminiTransportException(ex.StatusCode, slot.RetryAfter);
+            // ApiException.Message echoes the provider response body: keep only status, Retry-After and the safe
+            // provider detail captured by RetryAfterCapturingHandler, never the cause.
+            throw new GeminiTransportException(
+                ex.StatusCode,
+                slot.RetryAfter,
+                providerStatus: slot.ProviderStatus,
+                providerMessage: slot.ProviderMessage);
         }
         catch (HttpRequestException ex)
         {
@@ -83,7 +89,7 @@ internal sealed class GoogleGenAiContentTransport : IGeminiContentTransport
         {
             // The caller's per-attempt timeout is the only timeout; HttpClient's hidden 100 s default is disabled.
             HttpClientFactory = () => new HttpClient(
-                new RetryAfterCapturingHandler { InnerHandler = _primaryHandlerFactory() })
+                new RetryAfterCapturingHandler(apiKey) { InnerHandler = _primaryHandlerFactory() })
             {
                 Timeout = Timeout.InfiniteTimeSpan,
             },

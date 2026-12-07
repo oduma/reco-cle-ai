@@ -194,6 +194,7 @@ public sealed class ProgressFormatterTests
     [InlineData(nameof(Pass2Status.DisabledByConfiguration), "Pass 2 skipped: disabled by configuration")]
     [InlineData(nameof(Pass2Status.SkippedCancelledByUser), "Pass 2 skipped: run cancelled by user")]
     [InlineData(nameof(Pass2Status.SkippedHaltedByCircuitBreaker), "Pass 2 skipped: run halted by circuit breaker")]
+    [InlineData(nameof(Pass2Status.SkippedHaltedByFatalError), "Pass 2 skipped: run halted by fatal LLM error")]
     [InlineData(nameof(Pass2Status.SkippedIncompletePass1), "Pass 2 skipped: Pass 1 incomplete, pending tracks remain")]
     public void FormatPass2Skipped_HasDistinctReasonPerStatus(string statusName, string expected)
     {
@@ -243,6 +244,7 @@ public sealed class ProgressFormatterTests
     [InlineData(nameof(RunOutcome.Completed), "Completed")]
     [InlineData(nameof(RunOutcome.CompletedWithErrors), "Completed with errors")]
     [InlineData(nameof(RunOutcome.HaltedByCircuitBreaker), "Halted by circuit breaker")]
+    [InlineData(nameof(RunOutcome.HaltedByFatalError), "Halted by fatal LLM error")]
     [InlineData(nameof(RunOutcome.CancelledByUser), "Cancelled by user")]
     public void FormatFinalReport_DescribesEveryOutcome(string outcomeName, string expected)
     {
@@ -257,6 +259,7 @@ public sealed class ProgressFormatterTests
     [InlineData(nameof(Pass2Status.DisabledByConfiguration), "skipped (disabled by configuration)")]
     [InlineData(nameof(Pass2Status.SkippedCancelledByUser), "skipped (run cancelled by user)")]
     [InlineData(nameof(Pass2Status.SkippedHaltedByCircuitBreaker), "skipped (run halted by circuit breaker)")]
+    [InlineData(nameof(Pass2Status.SkippedHaltedByFatalError), "skipped (run halted by fatal LLM error)")]
     [InlineData(nameof(Pass2Status.SkippedIncompletePass1), "skipped (Pass 1 incomplete, pending tracks remain)")]
     public void FormatFinalReport_DescribesEveryPass2Status(string statusName, string expected)
     {
@@ -279,6 +282,13 @@ public sealed class ProgressFormatterTests
     {
         _formatter.FormatCircuitBreakerHeadline().Should().Be(
             "Run halted by circuit breaker: too many consecutive LLM batch failures. See the Final Run Report below.");
+    }
+
+    [Fact]
+    public void FormatFatalErrorHeadline_IsSingleLine()
+    {
+        _formatter.FormatFatalErrorHeadline().Should().Be(
+            "Run halted by fatal LLM error: non-transient provider rejection. See the Final Run Report below.");
     }
 
     [Fact]

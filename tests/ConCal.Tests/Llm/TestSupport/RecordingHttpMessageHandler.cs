@@ -81,6 +81,20 @@ internal sealed class RecordingHttpMessageHandler : HttpMessageHandler
     public static HttpResponseMessage Json(HttpStatusCode status, string body)
         => new(status) { Content = new StringContent(body, Encoding.UTF8, "application/json") };
 
+    /// <summary>Answers <paramref name="status"/> with a raw <paramref name="body"/> of the given media type (or none).</summary>
+    public static HttpResponseMessage Raw(HttpStatusCode status, string body, string? mediaType)
+    {
+        var content = new StringContent(body, Encoding.UTF8);
+        content.Headers.ContentType = mediaType is null
+            ? null
+            : new System.Net.Http.Headers.MediaTypeHeaderValue(mediaType);
+        return new HttpResponseMessage(status) { Content = content };
+    }
+
+    /// <summary>Always answers with a raw body (see <see cref="Raw"/>).</summary>
+    public static RecordingHttpMessageHandler RawError(HttpStatusCode status, string body, string? mediaType = "application/json")
+        => new((_, _) => Task.FromResult(Raw(status, body, mediaType)));
+
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {
         var body = request.Content is null ? null : await request.Content.ReadAsStringAsync(CancellationToken.None);

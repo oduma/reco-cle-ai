@@ -69,4 +69,47 @@ public class GeminiTransportExceptionTests
 
         ex.Message.Should().NotContain(Sentinel);
     }
+
+    // ------------------------------------------------------------------ Epic #138 FR-1.4: provider detail
+
+    [Theory]
+    [InlineData(403, "PERMISSION_DENIED", "Your API key was reported as leaked. Please use another API key.",
+        "Gemini request failed with HTTP 403 (PERMISSION_DENIED): Your API key was reported as leaked. Please use another API key.")]
+    [InlineData(403, "PERMISSION_DENIED", "No trailing period",
+        "Gemini request failed with HTTP 403 (PERMISSION_DENIED): No trailing period.")]
+    [InlineData(403, "PERMISSION_DENIED", "Truncated...",
+        "Gemini request failed with HTTP 403 (PERMISSION_DENIED): Truncated...")]
+    [InlineData(404, "NOT_FOUND", null, "Gemini request failed with HTTP 404 (NOT_FOUND).")]
+    [InlineData(401, null, "Unauthenticated", "Gemini request failed with HTTP 401: Unauthenticated.")]
+    [InlineData(401, null, "Unauthenticated.", "Gemini request failed with HTTP 401: Unauthenticated.")]
+    [InlineData(500, null, null, "Gemini request failed with HTTP 500.")]
+    public void Ctor_WithProviderDetail_FormatsSinglePeriodMessage(
+        int status, string? providerStatus, string? providerMessage, string expected)
+    {
+        var ex = new GeminiTransportException(status, null, providerStatus: providerStatus, providerMessage: providerMessage);
+
+        ex.Message.Should().Be(expected);
+        ex.ProviderStatus.Should().Be(providerStatus);
+        ex.ProviderMessage.Should().Be(providerMessage);
+        ex.InnerException.Should().BeNull();
+    }
+
+    [Fact]
+    public void Ctor_WithoutStatus_IgnoresProviderDetailInMessage()
+    {
+        var ex = new GeminiTransportException(null, null, providerStatus: "INTERNAL", providerMessage: "boom");
+
+        ex.Message.Should().Be("Gemini request failed without an HTTP response.");
+        ex.ProviderStatus.Should().Be("INTERNAL");
+        ex.ProviderMessage.Should().Be("boom");
+    }
+
+    [Fact]
+    public void Ctor_LegacyArguments_HaveNullProviderDetail()
+    {
+        var ex = new GeminiTransportException(429, "3", new HttpRequestException("x"));
+
+        ex.ProviderStatus.Should().BeNull();
+        ex.ProviderMessage.Should().BeNull();
+    }
 }

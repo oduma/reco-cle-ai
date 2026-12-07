@@ -1,4 +1,5 @@
 using System.Net;
+using System.Text.Json;
 using ConCal.Abstractions;
 using ConCal.Tests.Llm.Prompts;
 using ConCal.Tests.Llm.TestSupport;
@@ -10,6 +11,8 @@ namespace ConCal.Tests.Llm.Gateway;
 /// transport, neither <see cref="LlmBatchException.Message"/> nor the full <c>ToString()</c> chain carries the API key
 /// (even when the fake SDK error body echoes it), any system prompt line, any input credit/album/title, or the raw
 /// response body - but the message does name the operation.
+/// Epic #138 AC-7: the key echoed inside a structured <c>error.message</c> is redacted, while the raw sentinel placed
+/// in extra JSON fields or non-JSON bodies never surfaces.
 /// </summary>
 public class ConCalLlmRedactionTests
 {
@@ -17,7 +20,7 @@ public class ConCalLlmRedactionTests
 
     public static IEnumerable<object[]> Paths()
     {
-        string[] kinds = ["400", "429-exhausted", "5xx-exhausted", "timeout-exhausted", "network-exhausted", "invalid-json-exhausted", "id-mismatch-exhausted"];
+        string[] kinds = ["400", "403", "429-exhausted", "5xx-exhausted", "timeout-exhausted", "network-exhausted", "invalid-json-exhausted", "id-mismatch-exhausted"];
         foreach (var kind in kinds)
         {
             foreach (var name in new[] { GatewayCase.Credits, GatewayCase.Albums, GatewayCase.Titles })
@@ -29,11 +32,30 @@ public class ConCalLlmRedactionTests
 
     private static string Leaky => SentinelRawBody + " key=" + GatewayComposition.SentinelKey;
 
+    /// <summary>The key is echoed in <c>error.message</c>; the raw sentinel hides in fields that must never be read.</summary>
+    private static string StructuredLeakyBody(HttpStatusCode status, string apiStatus) => JsonSerializer.Serialize(new
+    {
+        error = new
+        {
+            code = (int)status,
+            message = "echo key=" + GatewayComposition.SentinelKey,
+            status = apiStatus,
+            details = new[] { Leaky },
+            errors = Leaky,
+        },
+        raw = Leaky,
+    });
+
+    private static RecordingHttpMessageHandler Structured(HttpStatusCode status, string apiStatus) =>
+        RecordingHttpMessageHandler.RawError(status, StructuredLeakyBody(status, apiStatus));
+
     private static RecordingHttpMessageHandler HandlerFor(string kind, GatewayCase @case) => kind switch
     {
-        "400" => RecordingHttpMessageHandler.Error(HttpStatusCode.BadRequest, "INVALID_ARGUMENT", Leaky),
-        "429-exhausted" => RecordingHttpMessageHandler.Error((HttpStatusCode)429, "RESOURCE_EXHAUSTED", Leaky),
-        "5xx-exhausted" => RecordingHttpMessageHandler.Error(HttpStatusCode.ServiceUnavailable, "UNAVAILABLE", Leaky),
+        "400" => Structured(HttpStatusCode.BadRequest, "INVALID_ARGUMENT"),
+        "403" => Structured(HttpStatusCode.Forbidden, "PERMISSION_DENIED"),
+        "429-exhausted" => Structured((HttpStatusCode)429, "RESOURCE_EXHAUSTED"),
+        "5xx-exhausted" => RecordingHttpMessageHandler.RawError(
+            HttpStatusCode.ServiceUnavailable, "<html>" + Leaky + "</html>", "text/html"),
         "timeout-exhausted" => new RecordingHttpMessageHandler(async (_, ct) =>
         {
             await Task.Delay(Timeout.InfiniteTimeSpan, ct);
@@ -52,7 +74,7 @@ public class ConCalLlmRedactionTests
     {
         switch (kind)
         {
-            case "400":
+            case "400" or "403":
                 return;
             case "timeout-exhausted":
                 await composition.Clock.AdvanceWhenPendingAsync(GatewayComposition.AttemptTimeout, run);
@@ -105,9 +127,23 @@ public class ConCalLlmRedactionTests
             chain.Should().NotContain(fragment, "the full exception chain (inner exceptions included) must be leak-free");
         }
 
-        var expectedRetries = kind == "400" ? 0 : composition.MaxRetries;
+        var expectedDetail = kind switch
+        {
+            "400" => "HTTP 400 (INVALID_ARGUMENT): echo key=[REDACTED].",
+            "403" => "HTTP 403 (PERMISSION_DENIED): echo key=[REDACTED].",
+            "429-exhausted" => "HTTP 429 (RESOURCE_EXHAUSTED): echo key=[REDACTED].",
+            "5xx-exhausted" => "HTTP 503.",
+            _ => null,
+        };
+        if (expectedDetail is not null)
+        {
+            ex.Message.Should().EndWith("retries: " + expectedDetail, "safe provider diagnostics must surface cleanly");
+        }
+
+        var permanent = kind is "400" or "403";
+        var expectedRetries = permanent ? 0 : composition.MaxRetries;
         ex.RetryCount.Should().Be(expectedRetries);
-        ex.IsTransient.Should().Be(kind != "400");
+        ex.IsTransient.Should().Be(!permanent);
         handler.CallCount.Should().Be(expectedRetries + 1);
     }
 

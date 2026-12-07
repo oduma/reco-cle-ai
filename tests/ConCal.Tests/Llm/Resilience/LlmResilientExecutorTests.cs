@@ -444,4 +444,42 @@ public class LlmResilientExecutorTests
             ex.Which.ToString().Should().NotContain(ExecutorHarness.Sentinel, "body-echoing causes are never chained");
         }
     }
+
+    // ------------------------------------------------------------------ Epic #138 FR-2: provider detail
+
+    [Theory]
+    [InlineData(403, "PERMISSION_DENIED", "Your API key was reported as leaked. Please use another API key.",
+        "HTTP 403 (PERMISSION_DENIED): Your API key was reported as leaked. Please use another API key.")]
+    [InlineData(403, "PERMISSION_DENIED", "no period", "HTTP 403 (PERMISSION_DENIED): no period.")]
+    [InlineData(404, "NOT_FOUND", null, "HTTP 404 (NOT_FOUND).")]
+    [InlineData(401, null, "Bad creds.", "HTTP 401: Bad creds.")]
+    [InlineData(400, null, null, "HTTP 400.")]
+    public async Task ProviderDetail_IsCarriedIntoMessageAndProperties_WithASinglePeriod(
+        int status, string? providerStatus, string? providerMessage, string detail)
+    {
+        var h = new ExecutorHarness();
+        h.Attempt.Fail(new ConCal.Llm.Transport.GeminiTransportException(
+            status, null, providerStatus: providerStatus, providerMessage: providerMessage));
+
+        var ex = await h.Run().Invoking(h.Finish).Should().ThrowAsync<LlmBatchException>();
+
+        ex.Which.Message.Should().Be($"{ExecutorHarness.Operation} failed after 0 retries: {detail}");
+        ex.Which.Message.Should().NotEndWith("..");
+        ex.Which.ProviderStatus.Should().Be(providerStatus);
+        ex.Which.ProviderMessage.Should().Be(providerMessage);
+        ex.Which.HttpStatusCode.Should().Be(status);
+    }
+
+    [Fact]
+    public async Task NonTransportFailure_HasNoProviderDetail()
+    {
+        var h = new ExecutorHarness(o => o.Retry.MaxRetries = 0);
+        h.Attempt.Fail(new InvalidOperationException(ExecutorHarness.Sentinel));
+
+        var ex = await h.Run().Invoking(h.Finish).Should().ThrowAsync<LlmBatchException>();
+
+        ex.Which.Message.Should().Be(Expected(0, "unexpected error"));
+        ex.Which.ProviderStatus.Should().BeNull();
+        ex.Which.ProviderMessage.Should().BeNull();
+    }
 }

@@ -7,4 +7,5 @@ internal enum RunOutcome
     CompletedWithErrors,
     HaltedByCircuitBreaker,
     CancelledByUser,
+    HaltedByFatalError,
 }
