@@ -4,8 +4,18 @@ using Polly.Timeout;
 
 namespace ConCal.Llm.Resilience;
 
-/// <summary>Classified LLM attempt failure. <paramref name="Category"/> is a fixed, leak-free label.</summary>
-internal sealed record LlmFailure(bool IsRetryable, int? HttpStatusCode, string Category);
+/// <summary>
+/// Classified LLM attempt failure. <paramref name="Category"/> is a fixed, leak-free label; the optional provider
+/// detail is the safe, allowlisted/redacted/sanitized view captured by the transport.
+/// </summary>
+internal sealed record LlmFailure(
+    bool IsRetryable, int? HttpStatusCode, string Category, string? ProviderStatus = null, string? ProviderMessage = null)
+{
+    /// <summary>The failure detail for a message, ending in exactly one period.</summary>
+    public string Describe() => HttpStatusCode is { } status
+        ? ProviderErrorText.Describe(status, ProviderStatus, ProviderMessage)
+        : Category + ".";
+}
 
 /// <summary>Maps an attempt exception onto the Epic #96 FR-7.1 failure matrix.</summary>
 /// <remarks>
@@ -22,7 +32,11 @@ internal static class LlmFailureClassifier
     /// <summary>Classifies <paramref name="ex"/>; never echoes exception messages.</summary>
     public static LlmFailure Classify(Exception ex) => ex switch
     {
-        GeminiTransportException transport => FromStatus(transport.HttpStatusCode),
+        GeminiTransportException transport => FromStatus(transport.HttpStatusCode) with
+        {
+            ProviderStatus = transport.ProviderStatus,
+            ProviderMessage = transport.ProviderMessage,
+        },
         HttpRequestException http => FromStatus((int?)http.StatusCode),
         IOException => NetworkError,
         TimeoutRejectedException or OperationCanceledException => Timeout,

@@ -36,10 +36,12 @@ internal static class StageFailureMessages
         var (_, noun) = Describe(stage);
         var status = exception.HttpStatusCode?.ToString(Invariant) ?? "n/a";
         var transient = exception.IsTransient ? "true" : "false";
+        var message = ConsoleTextSanitizer.Sanitize(exception.Message, MaxMessageLength);
+        var terminator = message.EndsWith('.') ? " " : ". ";
 
         return string.Create(Invariant,
             $"{stage.DisplayName()} batch {batchNumber}/{totalBatches} failed (HTTP {status}, transient={transient}, retries={exception.RetryCount}): "
-            + $"{ConsoleTextSanitizer.Sanitize(exception.Message, MaxMessageLength)}. "
+            + $"{message}{terminator}"
             + $"Affected {noun}: {ConsoleTextSanitizer.JoinForLog(affectedKeys, MaxListedKeys, MaxKeyLength)}");
     }
 

@@ -27,7 +27,9 @@ public sealed class LlmBatchExceptionTests
             (typeof(bool), "isTransient"),
             (typeof(int), "retryCount"),
             (typeof(int?), "httpStatusCode"),
-            (typeof(Exception), "innerException"));
+            (typeof(Exception), "innerException"),
+            (typeof(string), "providerStatus"),
+            (typeof(string), "providerMessage"));
         parameters[0].HasDefaultValue.Should().BeFalse();
         parameters[1].HasDefaultValue.Should().BeFalse();
         parameters[2].HasDefaultValue.Should().BeFalse();
@@ -35,12 +37,18 @@ public sealed class LlmBatchExceptionTests
         parameters[3].DefaultValue.Should().BeNull();
         parameters[4].HasDefaultValue.Should().BeTrue();
         parameters[4].DefaultValue.Should().BeNull();
+        parameters[5].HasDefaultValue.Should().BeTrue();
+        parameters[5].DefaultValue.Should().BeNull();
+        parameters[6].HasDefaultValue.Should().BeTrue();
+        parameters[6].DefaultValue.Should().BeNull();
     }
 
     [Theory]
     [InlineData(nameof(LlmBatchException.IsTransient), typeof(bool))]
     [InlineData(nameof(LlmBatchException.RetryCount), typeof(int))]
     [InlineData(nameof(LlmBatchException.HttpStatusCode), typeof(int?))]
+    [InlineData(nameof(LlmBatchException.ProviderStatus), typeof(string))]
+    [InlineData(nameof(LlmBatchException.ProviderMessage), typeof(string))]
     public void LlmBatchException_ContractProperties_AreReadOnly(string name, Type expectedType)
     {
         var property = typeof(LlmBatchException).GetProperty(name);
@@ -105,5 +113,19 @@ public sealed class LlmBatchExceptionTests
         act.Should().ThrowExactly<LlmBatchException>()
             .Which.Should().BeAssignableTo<Exception>()
             .And.Match<LlmBatchException>(e => e.RetryCount == 2 && e.HttpStatusCode == 500 && e.Message == "boom");
+    }
+
+    [Fact]
+    public void Constructor_ProviderDetail_RoundTrips_AndDefaultsToNull()
+    {
+        var withDetail = new LlmBatchException(
+            "denied", isTransient: false, retryCount: 0, httpStatusCode: 403,
+            providerStatus: "PERMISSION_DENIED", providerMessage: "Key leaked.");
+        var legacy = new LlmBatchException("denied", false, 0, 403);
+
+        withDetail.ProviderStatus.Should().Be("PERMISSION_DENIED");
+        withDetail.ProviderMessage.Should().Be("Key leaked.");
+        legacy.ProviderStatus.Should().BeNull();
+        legacy.ProviderMessage.Should().BeNull();
     }
 }

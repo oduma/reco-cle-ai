@@ -37,8 +37,37 @@ public sealed class StageFailureMessagesTests
         var text = StageFailureMessages.BatchFailed(PipelineStage.AlbumCurators, 1, 1, ex, keys);
 
         text.Should().NotContain("\u001b").And.NotContain("‮").And.NotContain("SENTINEL-INNER");
-        text.Should().Contain("): red evil" + new string('x', 289) + "...");
+        text.Should().Contain("): red evil" + new string('x', 289) + "... Affected albums:");
+        text.Should().NotContain("....");
         text.Should().Contain("Affected albums: key1, key2,").And.EndWith("key20, ... (+6 more)");
+    }
+
+    [Theory]
+    [InlineData("DecomposeCredits failed after 0 retries: HTTP 403.", "DecomposeCredits failed after 0 retries: HTTP 403. Affected")]
+    [InlineData("HTTP 403.", "HTTP 403. Affected")]
+    [InlineData("DecomposeCredits failed after 0 retries: HTTP 403 (PERMISSION_DENIED): Your API key was reported as leaked. Please use another API key.",
+        "DecomposeCredits failed after 0 retries: HTTP 403 (PERMISSION_DENIED): Your API key was reported as leaked. Please use another API key. Affected")]
+    [InlineData("no punctuation", "no punctuation. Affected")]
+    [InlineData("ellipsis...", "ellipsis... Affected")]
+    public void BatchFailed_NeverDoublesThePeriod(string message, string expectedFragment)
+    {
+        var ex = new LlmBatchException(message, isTransient: false, retryCount: 0, httpStatusCode: 403);
+
+        var text = StageFailureMessages.BatchFailed(PipelineStage.CreditDecomposition, 1, 10, ex, ["k"]);
+
+        text.Should().Contain("): " + expectedFragment).And.NotContain("....").And.NotContain(". . Affected");
+    }
+
+    [Fact]
+    public void BatchFailed_LiveForbiddenExample_MatchesSpec()
+    {
+        var ex = new LlmBatchException(
+            "DecomposeCredits failed after 0 retries: HTTP 403 (PERMISSION_DENIED): Your API key was reported as leaked. Please use another API key.",
+            isTransient: false, retryCount: 0, httpStatusCode: 403);
+
+        StageFailureMessages.BatchFailed(PipelineStage.CreditDecomposition, 1, 10, ex, ["a"]).Should().Be(
+            "Stage 1A (credits) batch 1/10 failed (HTTP 403, transient=false, retries=0): DecomposeCredits failed after 0 retries: "
+            + "HTTP 403 (PERMISSION_DENIED): Your API key was reported as leaked. Please use another API key. Affected credits: a");
     }
 
     [Fact]

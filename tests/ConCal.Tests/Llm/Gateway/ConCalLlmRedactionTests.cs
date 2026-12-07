@@ -127,6 +127,19 @@ public class ConCalLlmRedactionTests
             chain.Should().NotContain(fragment, "the full exception chain (inner exceptions included) must be leak-free");
         }
 
+        var expectedDetail = kind switch
+        {
+            "400" => "HTTP 400 (INVALID_ARGUMENT): echo key=[REDACTED].",
+            "403" => "HTTP 403 (PERMISSION_DENIED): echo key=[REDACTED].",
+            "429-exhausted" => "HTTP 429 (RESOURCE_EXHAUSTED): echo key=[REDACTED].",
+            "5xx-exhausted" => "HTTP 503.",
+            _ => null,
+        };
+        if (expectedDetail is not null)
+        {
+            ex.Message.Should().EndWith("retries: " + expectedDetail, "safe provider diagnostics must surface cleanly");
+        }
+
         var permanent = kind is "400" or "403";
         var expectedRetries = permanent ? 0 : composition.MaxRetries;
         ex.RetryCount.Should().Be(expectedRetries);
