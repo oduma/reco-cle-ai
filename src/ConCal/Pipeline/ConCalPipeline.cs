@@ -115,8 +115,14 @@ internal sealed class ConCalPipeline(
             tally.CreditStage = await creditStage.RunAsync(uncachedCredits, creditCache, state).ConfigureAwait(false);
             tally.AlbumStage = await albumStage.RunAsync(uncachedAlbums, albumCache, state).ConfigureAwait(false);
 
-            var (eligible, skipped) = UpstreamDependencyGuard.Partition(plan.PendingSongs, creditCache, albumCache, config.Filtering);
-            WarnSkipped(skipped);
+            // A halted run (shutdown, fatal LLM error or circuit breaker) skips Stage 1C, so it neither scans pending
+            // songs for unresolved upstreams nor warns about them; Stage 1C itself reports the halt reason.
+            IReadOnlyList<ClementineSong> eligible = [];
+            if (!state.IsHalted)
+            {
+                (eligible, var skipped) = UpstreamDependencyGuard.Partition(plan.PendingSongs, creditCache, albumCache, config.Filtering);
+                WarnSkipped(skipped);
+            }
 
             var tracks = await trackStage.RunAsync(eligible, creditCache, albumCache, state).ConfigureAwait(false);
             tally.TrackStage = tracks.Telemetry;
